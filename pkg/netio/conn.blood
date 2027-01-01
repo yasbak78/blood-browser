@@ -11,6 +11,8 @@ priv enum Stage {
     /// Resolving the name to dial: the server's or the proxy's.
     AskHost
     Dialing
+    /// The browser process connects for us and answers with the address it reached.
+    Relay
     ProxyTls, ProxyAnswer, SocksHello, SocksAuth, SocksReply
     Tls, Ready
 }
@@ -126,6 +128,8 @@ pub fn Io.conn_open(mut io: Io, group: u32, host: str, port: u16, secure: bool, 
     // Tunnels and SOCKS may resolve both target and proxy, even if the
     // target itself is an address. Initialize before either lookup.
     if !(std.os.target() is .Windows) && (via != .Direct || host_ip(host).is_none()) { io.dns.prepare() }
+    // The relay looks up names itself, so a SOCKS proxy gets the name.
+    if io.config.relay_port != 0 && via == .Socks { via = .SocksNames }
     let gen: u32 = 0
     let slot: u32 = 0
     let fresh = true
@@ -195,6 +199,17 @@ priv fn Io.dial_port(io: Io, ci: u32) -> u16 {
 }
 
 priv fn Io.conn_ask(mut io: Io, ci: u32, host: str) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    if io.config.relay_port != 0 {
+        let c = ci.to_u64()
+        // The name behind a proxy can't be checked here, so a public-only page gets no proxy.
+        if io.conns[c].stage == .AskTarget { io.conn_fail(ci, .Blocked, "a confined page can't check what a proxy connects to"); return }
+        io.conns[c].resolved_ns = io.now
+        io.conns[c].addrs = [std.sys.IpAddr.V4(std.sys.Ipv4Addr.LOCALHOST)]
+        io.conns[c].next_addr = 0
+        io.conns[c].stage = .Dialing
+        io.conn_dial(ci)
+        return
+    }
     match io.dns.answer(host, io.now) {
         .Known(a) => io.conn_resolved(ci, a)
         .Missing => io.conn_resolved(ci, [])
@@ -293,7 +308,7 @@ pub fn stagger_after(ip: std.sys.IpAddr) -> u64 {
 /// Start the next address, if there is one. Fails the connection when none is left.
 priv fn Io.conn_dial(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
     let c = ci.to_u64()
-    let port = io.dial_port(ci)
+    let port = if io.config.relay_port != 0 { io.config.relay_port } else { io.dial_port(ci) }
     while io.conns[c].next_addr < io.conns[c].addrs.len() && io.conns[c].dials.len_linear() < 64 {
         let ip = io.conns[c].addrs[io.conns[c].next_addr]
         io.conns[c].next_addr += 1
@@ -361,6 +376,26 @@ priv fn Io.conn_connected(mut io: Io, ci: u32, move fd: std.os.Fd, known: bool)
     io.conns[c].fd.push_linear(move fd)
     io.conn_drop_dials(c)
     if ok is .Err(e) { io.conn_fail(ci, .Connect, "$e"); return }
+    if io.config.relay_port != 0 {
+        let host = io.dial_host(ci)
+        let name: [u8] = bare_host(host)
+        if name.len() == 0 || name.len() > 253 { io.conn_fail(ci, .Dns, "no address found for $host"); return }
+        let m = std.bytes.Bytes.new()
+        m.push_bytes(io.config.relay_secret)
+        m.push_byte(name.len().to_u8())
+        m.push_u16_be(io.dial_port(ci))
+        m.push_bytes(name)
+        io.conns[c].stage = .Relay
+        io.conn_put_outer(c, m)
+        let _ = io.conn_flush(ci)
+        return
+    }
+    io.conn_reached(ci)
+}
+
+/// The bytes now go to the server or its proxy.
+priv fn Io.conn_reached(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    let c = ci.to_u64()
     let https_proxy = match io.conn_route(ci) { .Some(p) => io.conns[c].via != .Direct && p.scheme == "https", .None => false }
     if https_proxy {
         io.conns[c].stage = .ProxyTls
@@ -539,6 +574,17 @@ priv fn Io.socks_fallback(mut io: Io, ci: u32, code: u8) -> bool needs { std.sys
     true
 }
 
+/// Status, family 4 or 6, port, 16 bytes of address and a system error code.
+priv const RELAY_ANSWER: u64 = 24
+
+priv fn relay_address(answer: [u8]) -> Option<std.sys.IpAddr> {
+    match answer[1] {
+        4 => .Some(.V4(std.sys.Ipv4Addr { addr: std.bytes.load_u32_be(answer, 4) }))
+        6 => .Some(.V6(std.sys.Ipv6Addr { hi: std.bytes.load_u64_be(answer, 4), lo: std.bytes.load_u64_be(answer, 12) }))
+        _ => .None
+    }
+}
+
 /// Use what has arrived in `mid`, stage by stage.
 priv fn Io.conn_advance(mut io: Io, ci: u32)
     needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.TlsRoots, std.sys.Process } {
@@ -547,6 +593,32 @@ priv fn Io.conn_advance(mut io: Io, ci: u32)
     while io.conns[c].live && io.conns[c].gen == gen {
         match io.conns[c].stage {
             .AskTarget | .AskV4 | .AskHost | .Dialing => return
+            .Relay => {
+                if io.conns[c].mid.len() < RELAY_ANSWER { return }
+                let status = io.conns[c].mid.byte(0)
+                let to = relay_address(io.conns[c].mid.view_range(0, RELAY_ANSWER))
+                io.conns[c].mid.consume(RELAY_ANSWER)
+                let host = io.dial_host(ci)
+                let direct = io.conns[c].via == .Direct
+                if status != 0 {
+                    let (kind, why): (ErrorKind, str) = match status {
+                        1 => (.Dns, "no address found for $host")
+                        2 => (.Blocked, "$host is on a private network that this page may not use")
+                        4 => (.Timeout, "connecting to $host timed out")
+                        5 => (.Connect, "the page has too many connections")
+                        _ => (.Connect, "could not connect to $host:${io.dial_port(ci)}")
+                    }
+                    io.conn_fail(ci, if direct || status == 2 { kind } else { .Proxy }, why)
+                    return
+                }
+                let .Some(ip) = to else { io.conn_fail(ci, .Connect, "the relay's answer is malformed"); return }
+                if direct && !io.config.allow_private && !is_public(ip) {
+                    io.conn_fail(ci, .Blocked, "$host is on a private network (${ip.text()})")
+                    return
+                }
+                io.conn_reached(ci)
+                if io.conns[c].stage == .Relay { return }
+            }
             .ProxyTls => {
                 if io.conns[c].outer.is_empty() || io.conns[c].outer[0].step != .Open { return }
                 io.conn_proxy(ci)

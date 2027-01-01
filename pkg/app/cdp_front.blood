@@ -60,6 +60,9 @@ priv struct Context {
 priv struct Target {
     /// Local files and folders the client named, which a confined page may read.
     grants: Vec<FileGrant> = []
+    /// Local addresses the client opened in this target, and whether its page may use them now.
+    locals: Vec<(str, u16)> = []
+    locals_open: bool = false
     /// Events of the blank document it began with that BiDi clients aren't told: 2 before its content is loaded, 1 after.
     begins: u8 = 0
     discard: bool = false
@@ -109,6 +112,8 @@ priv struct Target {
 priv struct CdpConfig {
     auto_inspect: bool = false
     process_per_page: bool = false
+    /// Ports of this PC that every page may use by the name localhost, besides what the client opens.
+    local_ports: Vec<u16> = []
 
     addons: bool = false
     tool_policy: ToolPolicy = ToolPolicy {}

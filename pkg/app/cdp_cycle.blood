@@ -261,6 +261,12 @@ priv fn serve_assignment(q: Crew, out: std.sync.Sink<Vec<u8>>, mut line: Line, m
     let settings = net_config(job) ?? return 0
     settings.block_requests = config.block_requests.clone()
     settings.allow_origins = config.allow_origins.clone()
+    if std.os.target() is .Windows {
+        let secret: [u8; 16] = [0; 16]
+        let relay = Sys.win_net_page(mut secret)
+        if relay < 0 { return 0 }
+        if relay > 0 { settings.relay_port = relay.to_u16(); settings.relay_secret = secret[0..16].to_vec() }
+    }
 
     let cmds = std.sync.Channel.unbounded<net.Cmd>()
     let events = std.sync.Channel.unbounded<net.Event>()

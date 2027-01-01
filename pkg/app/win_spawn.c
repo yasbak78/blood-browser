@@ -7,6 +7,7 @@
 #endif
 #include <windows.h>
 #include <sddl.h>
+#include <userenv.h>
 #include <string.h>
 #include <stdio.h>
 #include <wchar.h>
@@ -14,6 +15,8 @@
 #pragma comment(lib,"advapi32.lib")
 
 extern HANDLE blood_windows_job_handle(void);
+extern int blood_windows_net_serve(HANDLE process, DWORD pid, HANDLE request_read, unsigned short link_port);
+extern BOOLEAN NTAPI SystemFunction036(PVOID buffer, ULONG length); // RtlGenRandom
 extern int blood_windows_files_serve(HANDLE process, DWORD pid, HANDLE request_read, HANDLE reply_write);
 extern int blood_windows_grant_file(int pid, const unsigned char *path, size_t len, int tree);
 extern void blood_windows_files_hook(void);
@@ -180,8 +183,75 @@ static int ws_append_arg(WCHAR *buf, size_t cap, size_t *pos, const WCHAR *arg, 
     return 1;
 }
 
+// Puts `token` into an AppContainer without capabilities: Windows then refuses it every connection that
+// leaves the process's own container. Done in the token, because the process attribute works only with a
+// profile registered on the PC. There is no way on without it: 0 means the page must not start.
+#ifdef BLOOD_NET_TEST
+int ws_test_fail = 0; // 1: this Windows has no such function, 2: the call fails
+#endif
+
+static int ws_no_network(HANDLE *token)
+{
+    typedef LONG (NTAPI *CreateBox)(HANDLE *, HANDLE, ACCESS_MASK, void *, PSID, ULONG, SID_AND_ATTRIBUTES *, ULONG, HANDLE *);
+    typedef ULONG (NTAPI *ToError)(LONG);
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    CreateBox create = nt ? (CreateBox)(void *)GetProcAddress(nt, "NtCreateLowBoxToken") : NULL;
+    ToError toError = nt ? (ToError)(void *)GetProcAddress(nt, "RtlNtStatusToDosError") : NULL;
+    PSID sid = NULL;
+    HANDLE box = NULL;
+    unsigned long random[3];
+    WCHAR name[48];
+    LONG status;
+    HRESULT hr;
+#ifdef BLOOD_NET_TEST
+    if (ws_test_fail == 1)
+        create = NULL;
+#endif
+    if (!create || !toError) {
+        SetLastError(ERROR_PROC_NOT_FOUND);
+        return 0;
+    }
+    // A name of its own for every page, so that pages can't reach each other.
+    if (!SystemFunction036(random, sizeof(random))) {
+        SetLastError(ERROR_GEN_FAILURE);
+        return 0;
+    }
+    _snwprintf_s(name, 48, _TRUNCATE, L"Blood.Page.%08lx%08lx%08lx", random[0], random[1], random[2]);
+    hr = DeriveAppContainerSidFromAppContainerName(name, &sid);
+    if (FAILED(hr)) {
+        SetLastError((DWORD)hr);
+        return 0;
+    }
+#ifdef BLOOD_NET_TEST
+    if (ws_test_fail == 2)
+        status = create(&box, NULL, TOKEN_ALL_ACCESS, NULL, sid, 0, NULL, 0, NULL);
+    else
+#endif
+    status = create(&box, *token, TOKEN_ALL_ACCESS, NULL, sid, 0, NULL, 0, NULL);
+    FreeSid(sid);
+    if (status < 0) {
+        SetLastError(toError(status));
+        return 0;
+    }
+    CloseHandle(*token);
+    *token = box;
+    return 1;
+}
+
+// The port of the browser's listener for page links, from BLOOD_BROWSER_LINK=port:secret. 0 without one.
+static unsigned short ws_link_port(const unsigned char *env, size_t len)
+{
+    static const char name[] = "BLOOD_BROWSER_LINK=";
+    const char *p = (const char *)env, *end = p + len;
+    for (; p < end; p += strlen(p) + 1)
+        if (strncmp(p, name, sizeof(name) - 1) == 0)
+            return (unsigned short)strtoul(p + sizeof(name) - 1, NULL, 10);
+    return 0;
+}
+
 // confine 0: as the browser itself. 2: can read, but not write, start programs or reach the desktop.
-// 1: can also read only what the system lets everyone read, and files granted to it.
+// 1: can also read only what the system lets everyone read, and files granted to it, and has no network:
+// its connections go through the browser (win_net.c).
 int blood_windows_spawn_page(
     const unsigned char *args, size_t args_len,
     const unsigned char *env, size_t env_len, int confine)
@@ -219,14 +289,15 @@ int blood_windows_spawn_page(
     DWORD flags;
     HANDLE job;
     SECURITY_ATTRIBUTES sa;
-    HANDLE inheritList[5];
+    HANDLE inheritList[6];
     WCHAR rootsVar[48] = L"";
     size_t rootsLen = 0;
     WCHAR fontsVar[48] = L"";
     size_t fontsLen = 0;
-    WCHAR filesVar[64] = L"";
+    WCHAR filesVar[112] = L"";
     size_t filesLen = 0;
     HANDLE reqRead = NULL, reqWrite = NULL, repRead = NULL, repWrite = NULL;
+    HANDLE netRead = NULL, netWrite = NULL;
 
     ZeroMemory(&pi, sizeof(pi));
     ZeroMemory(&si, sizeof(si));
@@ -273,6 +344,12 @@ int blood_windows_spawn_page(
                      (unsigned long long)(ULONG_PTR)reqWrite,
                      (unsigned long long)(ULONG_PTR)repRead);
         filesLen = wcslen(filesVar) + 1;
+        if (confine == 1) {
+            if (!CreatePipe(&netRead, &netWrite, &psa, 0) || !SetHandleInformation(netRead, HANDLE_FLAG_INHERIT, 0))
+                goto cleanup;
+            _snwprintf_s(filesVar + filesLen, 48, _TRUNCATE, L"BLOOD_PAGE_NET=%llu", (unsigned long long)(ULONG_PTR)netWrite);
+            filesLen += wcslen(filesVar + filesLen) + 1;
+        }
     }
 
     if (page_roots) {
@@ -400,6 +477,8 @@ int blood_windows_spawn_page(
         if (confine) {
             inheritList[inhCount++] = reqWrite;
             inheritList[inhCount++] = repRead;
+            if (netWrite)
+                inheritList[inhCount++] = netWrite;
         }
         if (!UpdateProcThreadAttribute(attrList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
                                        inheritList, inhCount * sizeof(HANDLE), NULL, NULL))
@@ -536,6 +615,8 @@ int blood_windows_spawn_page(
                                              GetLengthSid(lowSid))))
                 goto cleanup;
         }
+        if (confine == 1 && !ws_no_network(&hRestricted))
+            goto cleanup;
     }
 
     {
@@ -570,6 +651,9 @@ int blood_windows_spawn_page(
         reqWrite = NULL;
         CloseHandle(repRead);
         repRead = NULL;
+        if (netWrite)
+            CloseHandle(netWrite);
+        netWrite = NULL;
     }
 
     job = blood_windows_job_handle();
@@ -587,6 +671,12 @@ int blood_windows_spawn_page(
         }
         reqRead = NULL;
         repWrite = NULL;
+        if (netRead) {
+            HANDLE channel = netRead;
+            netRead = NULL;
+            if (!blood_windows_net_serve(pi.hProcess, pi.dwProcessId, channel, ws_link_port(env, env_len)))
+                goto cleanup;
+        }
     }
     if (ResumeThread(pi.hThread) == (DWORD)-1)
         goto cleanup;
@@ -627,6 +717,10 @@ cleanup:
         CloseHandle(repRead);
     if (repWrite)
         CloseHandle(repWrite);
+    if (netRead)
+        CloseHandle(netRead);
+    if (netWrite)
+        CloseHandle(netWrite);
     if (pi.hThread)
         CloseHandle(pi.hThread);
     if (pi.hProcess)

@@ -11,6 +11,7 @@ priv fn profile_error() -> u8 needs { std.sys.Stdio } {
 }
 
 priv fn cdp_serve(move cfg:CdpConfig) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } fails { std.sys.IoError } {
+    if std.os.target() is .Windows { let _ = Sys.win_net_ports(cfg.local_ports) }
     if cfg.user_data_dir == "" || cfg.private_clients || !cfg.page.files || cfg.token != "" {
         return serve_profile(move cfg,"")?
     }

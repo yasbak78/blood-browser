@@ -116,6 +116,42 @@ pub fn bare_host(host: str) -> str from {} {
     if host.starts_with("[") && host.ends_with("]") { net.own(host[1..host.len() - 1]) } else { net.own(host) }
 }
 
+/// A host on this PC or its private network, written so that nobody else's name server decides it: an
+/// address, localhost, or a name without a dot. The browser's relay reaches private addresses only by these.
+pub fn is_local_host(host: str) -> bool {
+    if host_ip(host) is .Some(ip) { return !is_public(ip) }
+    let h = std.text.lower(bare_host(host))
+    if h.ends_with(".") { h = net.own(h[..h.len() - 1]) }
+    h != "" && (h.ends_with(".localhost") || !h.contains("."))
+}
+
+/// Whether a document may ask for `target`. A process may keep its client's local address while it shows a
+/// public page, so that a sign-in there can come back. Until then only a top-level navigation may go back:
+/// nothing the public page, its frames or its workers ask for. `askers` are the asking document and the
+/// pages around it; an address that can't be read counts as public.
+pub fn local_request_allowed(config: Config, target: str, top_level: bool, askers: [str]) -> bool {
+    if config.relay_port == 0 || top_level || !is_local_host(target) { return true }
+    for a in askers {
+        let u = std.url.parse(a) ?? return false
+        if u.scheme != "file" && !is_local_host(u.host) { return false }
+    }
+    !askers.is_empty()
+}
+
+test "only a top-level navigation goes from a public page to a local address" {
+    let c = Config { relay_port: 1 }
+    let here = "http://localhost:3000/"
+    let far = "https://login.example/"
+    assert local_request_allowed(c, "localhost", true, [far]) && local_request_allowed(c, "login.example", false, [far])
+    assert local_request_allowed(c, "localhost", false, [here]) && local_request_allowed(c, "127.0.0.1", false, [here, here])
+    for target in ["localhost", "LOCALHOST.", "app.localhost", "127.0.0.1", "[::1]", "192.168.1.5", "devbox"] {
+        assert !local_request_allowed(c, target, false, [far])
+        assert !local_request_allowed(c, target, false, [here, far]) && !local_request_allowed(c, target, false, [far, here])
+        assert !local_request_allowed(c, target, false, []) && !local_request_allowed(c, target, false, ["null"])
+        assert local_request_allowed(Config {}, target, false, [far])
+    }
+}
+
 /// Apply on every hop, before DNS, cache lookup, proxy or socket dial.
 /// Keep ports and protocols distinct (including WebSocket handshakes).
 pub fn origin_allowed(config:Config,url:std.url.Url) -> bool {

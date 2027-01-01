@@ -122,3 +122,25 @@ Expect `Private tab`. A token restricts local files and private destinations
 by default. Don't enable `--allow-local-files` or `--allow-private-networks`
 for untrusted clients. The rendering service's `--token-file` doesn't apply
 to the automation listener.
+
+## Pages on Windows
+
+With the strict sandbox, a page process started for a CDP client has no
+network of its own. Windows refuses every connection it makes. It asks the
+browser for each connection, and the browser looks up the name, checks every
+address right before connecting, and copies the data.
+
+Local programs are refused, whatever name leads to them. There are two
+exceptions: an address on your computer that the client itself opens, for
+that page and that port, and the ports given with `--allow-local-port`.
+
+- **What Windows and the browser process enforce.** A page process, even one
+  that has been taken over, reaches no local address that wasn't opened for
+  it, and no other page's connections.
+- **What only the page process enforces.** A page that leaves your local
+  address by itself, for example to sign in, keeps the permission so that it
+  can come back. Until then, requests, frames, workers and WebSockets of the
+  public page to that address are refused, and only opening it as the page
+  works. A taken-over page process could get around that, for that one address
+  and port. Starting a new process at that moment would close this; that isn't
+  done yet.

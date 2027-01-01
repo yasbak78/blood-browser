@@ -55,7 +55,7 @@ priv fn request_block(value: str) -> net.RequestBlock fails { ApiError } {
 
 /// Only these launch switches also consume a value in the next argument.
 priv fn launch_takes_value(name: str) -> bool {
-    name is "--port" | "--remote-debugging-port" | "--host" | "--token" | "--max-clients" | "--window-size" | "--user-agent" | "--proxy-server" | "--page-memory-mb" | "--allow-origin" | "--settle-ms"
+    name is "--port" | "--remote-debugging-port" | "--host" | "--token" | "--max-clients" | "--window-size" | "--user-agent" | "--proxy-server" | "--page-memory-mb" | "--allow-origin" | "--allow-local-port" | "--settle-ms"
 }
 
 /// Chrome's flags that mean something here. The many others it takes are accepted and ignored: launchers
@@ -124,6 +124,10 @@ priv fn cdp_config(args: [str], secret: str) -> CdpConfig fails { ApiError } {
                 c.page.allow_origins.push(site)
             }
             "--allow-local-files" => files = true
+            "--allow-local-port" => {
+                if c.local_ports.len() >= 64 { fail bad("At most 64 local ports") }
+                c.local_ports.push(number_in(name, value, 65_535)?.to_u16())
+            }
             "--shared" => c.private_clients = false
             "--allow-private-networks" => private_networks = .Some(true)
             "--process-per-page" => c.process_per_page = true

@@ -219,6 +219,40 @@ test "a SOCKS target can use IPv6 after the grace while a shared lookup keeps wa
     }
 }
 
+test "a page with a relay sends the name, looks up nothing and obeys the answer" {
+    if std.os.target() is .Windows { return }
+    provide { DnsTestHost } {
+        std.sim.Env.seed(1)
+        let io = dns_test_io()?
+        defer io.close()
+        let relay = std.sys.Net.listen(std.sys.SocketAddr.localhost(4100), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move relay)
+        io.config.relay_port = 4100
+        io.config.relay_secret = [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7]
+        // Status, and whether private addresses are allowed: reached, refused, and a private address nobody asked for.
+        let cases: Vec<(u8, bool, bool)> = [(0, true, true), (2, true, false), (0, false, false)]
+        for (status, private, open) in cases {
+            io.config.allow_private = private
+            let c = io.conn_open(NONE, "site.test", 80, false, NONE)
+            assert io.lookups.is_empty_linear()
+            let peer = std.sys.Net.accept_nonblocking(relay)?
+            if io.conns[c.to_u64()].stage == .Dialing { io.conn_event(c, 0, io.conns[c.to_u64()].gen, false, true) }
+            assert io.conns[c.to_u64()].stage == .Relay
+            let sent = std.bytes.Bytes.new()
+            let n = std.sys.Net.recv_upto(peer, mut sent, 100)?
+            assert n == 28 && sent.byte(0) == 7 && sent.byte(16) == 9 && sent.byte(17) == 0 && sent.byte(18) == 80
+            assert sent.view_range(19, 28) == b"site.test"
+            let answer: Vec<u8> = [status, 4, 80, 0, 10, 0, 0, 1]
+            for _i in 0..16 { answer.push(0) }
+            std.sys.Net.send(peer, answer)?
+            io.conn_event(c, MAIN_ATTEMPT.to_u32(), io.conns[c.to_u64()].gen, true, false)
+            assert io.conns[c.to_u64()].live == open
+            if open { assert io.conns[c.to_u64()].stage == .Ready }
+            std.sys.Net.close_quiet(move peer)
+        }
+    }
+}
+
 test "a transient A error cannot cache an IPv6-only result" {
     if std.os.target() is .Windows { return }
     provide { DnsTestHost } {

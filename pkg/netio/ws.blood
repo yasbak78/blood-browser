@@ -36,6 +36,10 @@ pub fn Io.ws_open(mut io: Io, inspect: bool, id: ReqId, url: str, protocols: Vec
         io.refuse(id, .Blocked, "WebSocket refused by policy")
         return
     }
+    if !local_request_allowed(io.config, u.host, false, [origin]) {
+        io.refuse(id, .Blocked, "a public page may not use ${u.host}")
+        return
+    }
     if protocols.len() > 128 { io.refuse(id, .Protocol, "too many WebSocket protocols"); return }
     for i in 0..protocols.len() {
         if !header_ok(Header { name: protocols[i].clone(), value: "" }) { io.refuse(id, .Protocol, "invalid WebSocket protocol"); return }

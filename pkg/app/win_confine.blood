@@ -158,7 +158,45 @@ priv fn grant(mut f: Front, at: u64, move g: FileGrant) needs { Sys } {
 /// Tells a page's new process what its client named before.
 priv fn lend_files(f: Front, t: u64) needs { Sys } {
     if !(std.os.target() is .Windows) { return }
+    lend_locals(f, t)
     for g in f.targets[t].grants { let _ = Sys.win_grant_file(f.targets[t].pid, g.path, if g.tree { 1 } else { 0 }) }
+}
+
+/// The host and port of an address on this PC or its private network, written so that no name server of
+/// somebody else decides it: an address, localhost, or a name without a dot.
+priv fn local_site(url: str) -> Option<(str, u16)> {
+    let u = std.url.parse(url) ?? return .None
+    if !(u.scheme is "http" | "https") || u.host == "" { return .None }
+    let port = u.port ?? (if u.scheme == "https" { 443 } else { 80 })
+    if net.is_local_host(u.host) { .Some((net.bare_host(u.host), port)) } else { .None }
+}
+
+/// The client opens `url`: a page may use the one local address its client opened, and none after the
+/// client went elsewhere. A page that goes elsewhere by itself keeps it, for a sign-in that comes back.
+priv fn note_local(mut f: Front, at: u64, url: str) needs { Sys } {
+    if !(std.os.target() is .Windows) || !f.cfg.page.private_networks || url is "" | "about:blank" { return }
+    let t = host_of(f, at)
+    let site = local_site(url)
+    if site is .Some(s) && !f.targets[t].locals.any({ x => x.0 == s.0 && x.1 == s.1 }) { f.targets[t].locals.push((s.0.clone(), s.1)) }
+    f.targets[t].locals_open = false
+    if f.targets[t].pid <= 0 { f.targets[t].locals_open = site.is_some(); return }
+    let _ = Sys.win_net_drop(f.targets[t].pid)
+    if site is .Some(s) { let _ = Sys.win_net_allow(f.targets[t].pid, s.0, s.1.to_i32()) }
+}
+
+/// A process gets what its target's client opened, and keeps nothing of the page it had before.
+priv fn lend_locals(f: Front, t: u64) needs { Sys } {
+    if !(std.os.target() is .Windows) || f.targets[t].pid <= 0 { return }
+    let _ = Sys.win_net_drop(f.targets[t].pid)
+    if !f.targets[t].locals_open { return }
+    for s in f.targets[t].locals { let _ = Sys.win_net_allow(f.targets[t].pid, s.0, s.1.to_i32()) }
+}
+
+test "only an address nobody else's name server decides counts as local" {
+    for (url, want) in [("http://localhost:3000/a", 3000u16), ("http://app.localhost/", 80), ("https://127.0.0.1/", 443), ("http://[::1]:8080/", 8080), ("http://192.168.1.5/", 80), ("http://devbox:81/", 81)] {
+        assert local_site(url) is .Some(s) && s.1 == want
+    }
+    for url in ["https://example.org/", "http://127.0.0.1.example.org/", "http://8.8.8.8/", "file:///C:/x", "about:blank", ""] { assert local_site(url) is .None }
 }
 
 test "a file address gives its local path" {

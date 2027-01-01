@@ -371,6 +371,10 @@ pub struct Config {
     pub ca_files: Vec<str> = []
     /// The Windows CLI implements the bounded system root lookup helper.
     pub windows_roots: bool = false
+    /// In a page process without a network of its own: the port in this process where connections to the
+    /// browser's relay start, or 0, and the secret that opens one. The browser looks up the names.
+    pub relay_port: u16 = 0
+    pub relay_secret: Vec<u8> = []
     /// Allow loopback, private, link-local and other non-public addresses.
     pub allow_private: bool = true
     pub allow_file: bool = true

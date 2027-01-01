@@ -35,6 +35,16 @@ pub shareable extern service Sys {
     fn win_grant_file(pid: i32, path: [u8], tree: i32) -> i32 = "blood_windows_grant_file";
     @target(os: "windows")
     fn win_files_hook() = "blood_windows_files_hook";
+    /// In a page process without a network: the port in this process where connections through the browser
+    /// start, and the secret they begin with. 0 when the process has its own network, -1 on failure.
+    @target(os: "windows")
+    fn win_net_page(mut secret: [u8]) -> i32 = "blood_windows_net_page";
+    @target(os: "windows")
+    fn win_net_allow(pid: i32, host: [u8], port: i32) -> i32 = "blood_windows_net_allow";
+    @target(os: "windows")
+    fn win_net_drop(pid: i32) -> i32 = "blood_windows_net_drop";
+    @target(os: "windows")
+    fn win_net_ports(ports: [u16]) -> i32 = "blood_windows_net_ports";
     @target(os: "windows")
     fn win_pipe_listen() -> i32 = "blood_windows_pipe_listen";
     @target(os: "windows")

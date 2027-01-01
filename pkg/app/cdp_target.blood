@@ -70,6 +70,7 @@ priv fn start_target(mut f:Front, ctx:str, url:str, opener:str, addon:AddonStart
         f.targets[t] = move made
     } else { f.targets.push(move made) }
     if opener == "" && f.cfg.page.files { note_address(mut f, t, url) }
+    if opener == "" { note_local(mut f, t, url) }
     let ok = try { start_page(mut f, t)?; true } catch {
         std.os.Errno { code } => { std.sys.Stdio.eprintln("blood-browser: a page process didn't start (error $code)"); false }
     }
@@ -405,6 +406,16 @@ priv fn client_message(mut f: Front, peer: u64, move body: Vec<u8>) needs { std.
         }
         f.sessions[s].asked.push(id)
         if f.cfg.page.files && method is "Page.navigate" | "DOM.setFileInputFiles" { note_files(mut f, t, method, body) }
+        if std.os.target() is .Windows {
+            if method == "Page.navigate" {
+                let v = std.json.decode_value_bytes(body, 512) ?? std.json.Value.Null
+                note_local(mut f, t, j_str(j_at(v, "params"), "url"))
+            } else if method == "Page.navigateToHistoryEntry" {
+                // The entry may be a local page the client opened earlier.
+                f.targets[host_of(f, t)].locals_open = true
+                lend_locals(f, host_of(f, t))
+            }
+        }
         to_page(mut f, t, FRAME_CDP, s, body)
         return
     }

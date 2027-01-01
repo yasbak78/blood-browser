@@ -15,9 +15,15 @@ pub fn chan_connect_env() -> i32 needs { std.sys.Env, std.sys.Net, Sys } {
     let parts = link.split(":")
     if parts.len() < 2 { return -1 }
     let port = std.num.parse_u16(parts[0]) ?? return -1
+    let secret: [u8; 16] = [0; 16]
+    let relay = Sys.win_net_page(mut secret)
+    if relay < 0 { return -1 }
+    // Without a network the browser connects us to its listener: no name and no port mean the link.
+    if relay > 0 { port = relay.to_u16() }
     let addr = std.sys.SocketAddr.parse_ip("127.0.0.1", port) ?? return -1
     let conn: std.os.Fd = std.sys.Net.connect(addr, .None) catch { std.sys.IoError { .. } => return -1 }
     let raw = std.os.into_raw(move conn)
+    if relay > 0 && (!chan_write_all(raw, secret) || !chan_write_all(raw, [0, 0, 0])) { return -1 }
     let token: [u8] = parts[1]
     if !chan_write_all(raw, token) { return -1 }
     raw
