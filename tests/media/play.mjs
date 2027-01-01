@@ -2,6 +2,7 @@
 // Node 22+, ffmpeg on PATH. Only synthetic local inputs, a fresh disposable
 // home and this browser's CDP pipe. No debugging listener or network grants.
 import {spawn, execFileSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -249,10 +250,14 @@ async function suite() {
   ]) {
     await test(file+' advertised playback, pause, seek, loop and ended',async()=>{
       await navigate()
-      const result = await run(async (file,types)=>{
+      const advertised = await run((file,types)=>{
+        const probe = document.createElement(file.endsWith('.wav')?'audio':'video')
+        return types.map(t=>[t,probe.canPlayType(t)])
+      },file,types)
+      console.log('canPlayType',advertised)
+      for (const [mime,support] of advertised) assert.ok(support,'not advertised '+mime)
+      const result = await run(async file=>{
         const tag = file.endsWith('.wav')?'audio':'video'
-        const probe = document.createElement(tag)
-        for (const mime of types) if (!probe.canPlayType(mime)) throw Error('not advertised '+mime)
         const m = await play(file)
         if (!(m.duration>0.5 && !m.paused && m.currentTime>0)) throw Error('playback did not advance')
         m.pause()
@@ -273,7 +278,7 @@ async function suite() {
         const ctx = new OfflineAudioContext(1,16000,16000)
         const decoded = await ctx.decodeAudioData(await (await fetch('/sample.wav')).arrayBuffer())
         return decoded.getChannelData(0).some(x=>Math.abs(x)>0.001)
-      },file,types)
+      },file)
       if (file.endsWith('.wav')) assert.equal(result,true)
       else exactRed(result,[254,0,0])
       return result
@@ -302,6 +307,7 @@ async function suite() {
       .filter(type=>document.createElement('video').canPlayType(type)))
     assert.deepEqual(yes,[])
   })
+  let mixedReady = false
   await test('two videos, independent clocks, canvas and page screenshot',async()=>{
     await navigate()
     const values = await run(async()=>{
@@ -313,13 +319,29 @@ async function suite() {
       b.pause()
       return [sample(a),sample(b)]
     })
+    mixedReady = true
     colour(values[0]); colour(values[1],true)
     const shot = await page('Page.captureScreenshot',{format:'png'})
     colour(pixel(shot.data,32,32)); colour(pixel(shot.data,32,96),true)
     return values
   })
-  await test('paused process tree idle',async()=>{
-    assert.equal(await run(()=>players.length===2 && players.every(v=>v.paused && v.readyState>=2 && v.currentTime>0 && !v.error && v.videoWidth>0)),true)
+  // A failed mixed pair may leave one player running. Its failure is already
+  // recorded. Use a fresh VP8 pair for an independent idle measurement then.
+  await test('paused process tree idle '+(mixedReady?'VP8 + AVC':'VP8 + VP8 control'),async()=>{
+    if (!mixedReady) {
+      await navigate('/left')
+      await navigate()
+      await run(async()=>{
+        const videos = await Promise.all([play('red.webm',true),play('blue.webm',true)])
+        for (const v of videos) v.pause()
+        return true
+      })
+    }
+    const states = await run(()=>players.map(v=>({
+      paused:v.paused,ready:v.readyState,time:v.currentTime,error:v.error?.code,width:v.videoWidth
+    })))
+    assert.ok(states.length===2 && states.every(v=>v.paused && v.ready>=2 && v.time>0 && !v.error && v.width>0),
+      'CPU not sampled, player state '+JSON.stringify(states))
     return pausedIdle()
   })
   await test('1080p display crop and canvas',async()=>{
@@ -360,6 +382,9 @@ async function suite() {
   })
 }
 try {
+  const hash = createHash('sha256')
+  for await (const chunk of fs.createReadStream(exe)) hash.update(chunk)
+  console.log('Executable',path.basename(exe),'SHA-256',hash.digest('hex'))
   fixtures()
   await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok))
   child = spawn(exe,['--headless=new','--no-first-run','--disable-background-networking',
