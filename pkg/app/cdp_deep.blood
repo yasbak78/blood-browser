@@ -26,7 +26,7 @@ priv fn deep_kind(rt: js.Runtime, v: js.Value) -> str {
     if sub == "" { "object" } else { sub }
 }
 
-priv fn deep_text(mut rt: js.Runtime, v: js.Value, o: Deep) -> str {
+priv fn deep_text(mut rt: js.Runtime, v: js.Value, o: Deep) -> str needs { jsjit.RunGenerated } {
     let met = Met { times: Map.new(), numbers: Map.new() }
     deep_scan(mut rt, v, o, 0, mut met)
     met.work = 0
@@ -37,7 +37,7 @@ priv fn deep_text(mut rt: js.Runtime, v: js.Value, o: Deep) -> str {
 }
 
 /// First pass: count object visits without allocating JSON strings.
-priv fn deep_scan(mut rt: js.Runtime, v: js.Value, o: Deep, depth: i64, mut met: Met) {
+priv fn deep_scan(mut rt: js.Runtime, v: js.Value, o: Deep, depth: i64, mut met: Met) needs { jsjit.RunGenerated } {
     if !v.is_object() { return }
     let kind = deep_kind(rt, v)
     let ix = v.ix()
@@ -80,7 +80,7 @@ priv fn deep_scan(mut rt: js.Runtime, v: js.Value, o: Deep, depth: i64, mut met:
     }
 }
 
-priv fn push_deep(mut rt: js.Runtime, v: js.Value, o: Deep, depth: i64, mut met: Met, mut out: std.bytes.Bytes) {
+priv fn push_deep(mut rt: js.Runtime, v: js.Value, o: Deep, depth: i64, mut met: Met, mut out: std.bytes.Bytes) needs { jsjit.RunGenerated } {
     if v.is_undefined() { out.push_str("{\"type\":\"undefined\"}"); return }
     if v.is_null() { out.push_str("{\"type\":\"null\"}"); return }
     if v.is_bool() { out.push_str(if v == js.TRUE { "{\"type\":\"boolean\",\"value\":true}" } else { "{\"type\":\"boolean\",\"value\":false}" }); return }
