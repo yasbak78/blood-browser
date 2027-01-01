@@ -215,6 +215,8 @@ pub struct View {
     /// a frame or window begins with.
     pub arrival: Arrival = .Auto
     pub blank: bool = false
+    /// The requested URL, while script sees this frame's initial about:blank.
+    priv frame_url: str = ""
     priv popup_url: str = ""
     priv popup_referrer: str = ""
     /// The frame was created with a script URL, not a navigation to its blank document.

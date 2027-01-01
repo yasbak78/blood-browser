@@ -45,6 +45,13 @@ function serve(q,r) {
   const html = text=>r.writeHead(200,{'content-type':'text/html'}).end('<!doctype html><body style="margin:0">'+text)
   if (name === '/embed') return html('<embed src="/sample.pdf" type="'+(script?'text/html':'application/pdf')+'" width="1280" height="720">')
   if (name === '/iframe') return html('<iframe id="f" src="/redirect" style="border:none;width:1280px;height:720px"></iframe>')
+  if (name === '/same') return html(`<iframe id="f" src="/slow.pdf" width="960" height="650"></iframe>
+    <script>
+      const frame=document.getElementById('f'), initial=frame.contentDocument, win=frame.contentWindow
+      if (initial) { win.marker=17; initial.body.textContent='blank' }
+      window.early=!!initial && initial.URL==='about:blank' && win.marker===17 && win.document===initial
+    </script>`)
+  if (name === '/slow.pdf') return setTimeout(()=>r.writeHead(200,{'content-type':'application/pdf'}).end(files.get('/text.pdf')),250)
   if (name === '/two') return html('<iframe width="600" height="600" src="/sample.pdf"></iframe><iframe width="600" height="600" src="'+(script?base:other)+'/text.pdf"></iframe>')
   if (name === '/clicked') {
     referrer = q.headers.referer || ''
@@ -182,6 +189,19 @@ try {
         assert.equal(await ev('fetch("/sample.pdf").then(r=>r.text()).then(t=>t.slice(0,5))'),'%PDF-')
       }
     }
+  }
+  if (!script) {
+    await go('/same')
+    await wait(1300)
+    assert((await pixels()).black>0)
+    assert.equal(await ev('window.early'),true)
+    assert.equal(await ev('frame.contentDocument===null && frame.contentWindow===win'),true)
+    assert.equal(await ev('(()=>{try{void win.document;return false}catch(e){return true}})()'),true)
+    const [child]=(await send('Page.getFrameTree')).frameTree.childFrames
+    const world=await send('Page.createIsolatedWorld',{frameId:child.frame.id,worldName:'pdf-test'})
+    const a=await send('Runtime.evaluate',{contextId:world.executionContextId,returnByValue:true,
+      expression:'origin==="null" && !("marker" in window) && document.body.textContent.includes("Reading PDF")'})
+    assert.equal(a.result.value,true)
   }
   await go('/links.pdf#zoom=100')
   await wait(650)

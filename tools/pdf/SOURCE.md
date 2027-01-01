@@ -16,6 +16,12 @@ With WebAssembly disabled, PDF.js still imports JavaScript decoders for JBIG2 an
 
 Zlib sizes in bytes are 515,747 for scripts, 539,658 for fonts, 980,079 for maps and 131,775 for decoders. Base64 literals occupy about 2.76 MiB altogether before compilation. Only the requested entries are inflated.
 
+## Limits and checks
+
+The transport and viewer both cap a response at 64 MiB. Only a completed response with a PDF signature in its first 1,024 bytes reaches PDF.js. The parser may repair a missing end marker. The viewer accepts up to 5,000 pages and keeps visible pages plus one neighbour on either side. Each canvas is scaled to at most 8 million pixels. The source image limit is the page memory budget divided by 16 bytes per pixel, or 50,331,648 pixels at the default 768 MiB. PDF.js can reduce large images through OffscreenCanvas before display. More complex pages can still exhaust the process budget.
+
+Run `node tests/pdf/lifecycle.mjs` and `node tests/pdf/viewer.mjs EXE` after building. The optional `--script` mode tests the viewer as an ordinary local script, without native routing, isolation or the embedded asset callback.
+
 ## Update
 
 Check [advisories](https://github.com/advisories?query=ecosystem%3Anpm+affects%3Apdfjs-dist) and the latest npm metadata. Download the release tarball as data. From the repository root run `node tools/pdf/pack.mjs FILE PUBLISHED_SHA512_SRI`. No package installation is involved. Review the module wrappers, binary data factory API and all licence files. Refresh these hashes, sizes and version and run the document viewer tests against the rebuilt binary.

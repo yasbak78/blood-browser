@@ -108,6 +108,68 @@ test "PDF: sandbox without scripts does not acquire a viewer script" {
     assert frame_view(h, 1).sandbox_scripts && frame_view(h, 1).body.is_empty()
 }
 
+test "PDF: parent can use the pending blank but never the same-site response" {
+    provide { jsjit.RunGenerated.Off } {
+        for mime in ["application/pdf", ""] {
+            let p = input_page("<title>parent</title>")?
+            defer p.close()
+            p.host.io.tap.mode = .Hold
+            let url = "https://events.test/child"
+            let _ = p.evaluate("var f=document.createElement('iframe'); f.src='/child'; document.body.appendChild(f); var initial=f.contentDocument, w=f.contentWindow; w.marker=17; initial.body.textContent='blank'")?
+            assert p.evaluate("initial.URL==='about:blank' && w.document===initial && w.marker===17 && initial.body.textContent==='blank'")? == "true"
+            let old = 1u32
+            let owner = frame_view(p.host, old).owner
+            let id = object_held(p.host, url)
+            assert id.raw != 0 && p.host.io.withhold(id)
+            p.host.on_event(.Head { id, head: pdf_test_head(url, mime) })
+            let doc = p.host.view.frames.lookup(owner.ix) ?? NO_SLOT
+            assert doc != NO_SLOT && doc != old && frame_view(p.host, old).retired
+            assert !frame_access(p.host, 0, doc) && frame_view(p.host, doc).scripts.realm == NO_SLOT
+            p.host.on_event(.Done { id, bytes: std.bytes.of_str("%PDF-1.7") })
+            assert frame_view(p.host, doc).shape is .Pdf && !frame_access(p.host, 0, doc)
+            assert p.evaluate("f.contentDocument===null && f.contentWindow===w && (()=>{try{void w.document;return false}catch(e){return true}})()")? == "true"
+        }
+    }
+}
+
+test "PDF: an observed initial blank does not block an ordinary same-origin HTML response" {
+    provide { jsjit.RunGenerated.Off } {
+        let p = input_page("<title>parent</title>")?
+        defer p.close()
+        p.host.io.tap.mode = .Hold
+        let url = "https://events.test/page"
+        assert p.evaluate("var f=document.createElement('iframe'); f.src='/page'; document.body.appendChild(f); var w=f.contentWindow; w.document.URL==='about:blank' && !!w.document.body")? == "true"
+        object_answer(mut p, url, url, "text/html", "<p>answer</p>")
+        assert p.evaluate("f.contentWindow===w && f.contentDocument===w.document && w.document.body.textContent==='answer'")? == "true"
+    }
+}
+
+test "PDF: the initial blank never carries into a failed response or relaxes the sandbox" {
+    provide { jsjit.RunGenerated.Off } {
+        for failed in [true, false] {
+            let p = input_page("<title>parent</title>")?
+            defer p.close()
+            p.host.io.tap.mode = .Hold
+            let url = "https://events.test/p"
+            let _ = p.evaluate("var f=document.createElement('iframe'); f.setAttribute('sandbox','allow-same-origin'); f.src='/p'; document.body.appendChild(f); f.contentWindow.marker=17; f.removeAttribute('sandbox')")?
+            let owner = frame_view(p.host, 1).owner
+            if failed {
+                let id = object_held(p.host, url)
+                assert id.raw != 0 && p.host.io.withhold(id)
+                p.host.on_event(.Failed { id, kind: .Connect, message: "no headers" })
+            } else {
+                object_answer(mut p, url, url, "application/pdf", "%PDF-1.7")
+            }
+            let doc = p.host.view.frames.lookup(owner.ix) ?? NO_SLOT
+            assert doc != NO_SLOT && doc != 1 && frame_view(p.host, 1).retired
+            assert frame_view(p.host, doc).sandbox_scripts && frame_view(p.host, doc).body.is_empty()
+            assert frame_view(p.host, doc).scripts.realm == NO_SLOT && !frame_access(p.host, 0, doc)
+            if failed { assert frame_view(p.host, doc).error.is_some() }
+            else { assert frame_view(p.host, doc).shape is .Pdf }
+        }
+    }
+}
+
 test "PDF: no opener-installed script can survive an inline or undecided response" {
     provide { jsjit.RunGenerated.Off } {
         let p = input_page("<title>opener</title>")?

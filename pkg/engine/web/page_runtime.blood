@@ -17,6 +17,7 @@ priv fn install_window_core(mut rt: js.Runtime) needs { jsjit.RunGenerated } {
 }
 
 priv fn initialize_realm(mut rt: js.Runtime) needs { jsjit.RunGenerated } {
+    initial_frame_blank(mut rt.host)
     if rt.host.tools.zone is .Some(zone) { rt.date_zone = zone.clone() }
     let creating = now()
     if rt.host.bindings.proto.is_empty() { install_window_core(mut rt) }

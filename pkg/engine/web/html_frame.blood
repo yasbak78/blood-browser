@@ -66,10 +66,15 @@ pub fn Host.is_boxed(h: Host, doc: u32) -> bool { doc < h.documents() && frame_v
 
 priv fn frame_access(h: Host, a: u32, b: u32) -> bool {
     if a == b { return true }
-    // A response may redirect to a PDF. Don't let an embedder install code in the
-    // uncommitted document's realm before the final principal is known.
+    // While sniffing, the response has arrived but may still acquire an opaque origin.
+    // Before headers a same-origin child has a separate, observable initial blank.
     let pending: view View = frame_view(h, b)
-    if (!pending.blank && pending.phase is .Requested) || pending.sniffing { return false }
+    if pending.sniffing { return false }
+    if !pending.blank && pending.phase is .Requested {
+        let url: view str = frame_tree(h, b).url
+        if !url.starts_with("http:") && !url.starts_with("https:") { return false }
+        if pending.parent == NO_SLOT || frame_origin(h, pending.parent) != frame_origin(h, b) { return false }
+    }
     if frame_principal(h, a) == frame_principal(h, b) { return true }
     let origin = frame_origin(h, a)
     let other = frame_origin(h, b)
@@ -79,6 +84,21 @@ priv fn frame_access(h: Host, a: u32, b: u32) -> bool {
     // Both have to have relaxed their origin, or neither.
     if x.is_empty() && y.is_empty() { return origin == other }
     x == y && origin[..origin.find(":") ?? 0] == other[..other.find(":") ?? 0]
+}
+
+// Most navigations never expose the initial document. Materialize it only when its
+// realm is needed, keeping the outstanding request separate from the script's URL.
+priv fn initial_frame_blank(mut h: Host) {
+    if h.view.parent == NO_SLOT || h.view.retired || h.view.blank || !(h.view.phase is .Requested) { return }
+    if !h.doc.url.starts_with("http:") && !h.doc.url.starts_with("https:") { return }
+    let up = h.view.parent
+    h.view.frame_url = std.mem.replace(mut h.doc.url, "about:blank")
+    h.view.blank = true
+    h.view.csp = h.parked[up].view.csp.clone()
+    h.view.referer_policy = h.parked[up].view.referer_policy.clone()
+    let parent: view dom.Document = h.parked[up].doc
+    h.doc.base_url = if parent.base_url.is_empty() { parent.url.clone() } else { parent.base_url.clone() }
+    let _ = bare_document(mut h.doc, "")
 }
 
 priv fn frame_for(mut rt: js.Runtime, n: base.NodeId) -> u32 {
