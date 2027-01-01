@@ -105,3 +105,41 @@ test "transform chains reload the active capture and stop on the original tick b
     }
     }
 }
+
+test "a loop that failed at first runs natively once its values fit, and holds no other loop back" {
+    provide { jsjit.RunGenerated.Off } {
+    provide { jsjit.Native, std.tasks.PoolTasks } {
+        if jsjit.enabled() {
+            let rt = js.Runtime.new()?
+            let (jobs, back, port) = jsjit.open()
+            defer jobs.release()
+            defer back.release()
+            scope {
+                let task = fork { jsjit.serve(jobs, back) }
+                defer {
+                    jobs.close()
+                    let _ = std.tasks.Task.join_ok(move task)
+                }
+                let page = move rt
+                defer page.close()
+                page.host.attach_jit(.Some(move port))
+                // Fractions never fit the integer tier: every try fails and the wait grows.
+                let _ = page.eval_script("""
+                    function sum(a){let s=0;for(let i=0;i<a.length;i++)s=(s+a[i]*3)|0;return s}
+                    function other(n){let s=0;for(let i=0;i<n;++i)s=(s+i*3)|0;return s}
+                    var part=[],whole=[];
+                    for(let i=0;i<4096;i++)part.push(i+0.5);
+                    for(let i=0;i<32768;i++)whole.push(i);
+                    sum(part);sum(part)
+                    """, "fail")?
+                let failed = jsjit.stat_iterations(page.host.jit_stats)
+                assert page.eval_script("other(4096)", "other")? == js.Value.int(25159680)
+                let other = jsjit.stat_iterations(page.host.jit_stats)
+                assert other > failed || jsjit.stat_refused(page.host.jit_stats) != 0
+                assert page.eval_script("sum(whole)", "fit")? == js.Value.int(1610563584)
+                assert jsjit.stat_iterations(page.host.jit_stats) > other || jsjit.stat_refused(page.host.jit_stats) != 0
+            }
+        }
+    }
+    }
+}
