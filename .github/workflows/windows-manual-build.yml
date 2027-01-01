@@ -143,7 +143,7 @@ jobs:
           failed=0
           for one in $TESTS; do
             echo "== $one"
-            time blood test "$one" 2>&1 | tee -a "$OUT/unit-tests.log" || failed=1
+            time blood test "$one" --slowest 50 2>&1 | tee -a "$OUT/unit-tests.log" || failed=1
           done
           exit "$failed"
       - uses: actions/upload-artifact@v7
