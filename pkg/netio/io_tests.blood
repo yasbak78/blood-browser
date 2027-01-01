@@ -221,7 +221,7 @@ test "a SOCKS target can use IPv6 after the grace while a shared lookup keeps wa
 
 test "a page with a relay sends the name, looks up nothing and obeys the answer" {
     if std.os.target() is .Windows { return }
-    provide { DnsTestHost } {
+    provide { DnsTestHost, std.sys.TlsRoots.Empty } {
         std.sim.Env.seed(1)
         let io = dns_test_io()?
         defer io.close()

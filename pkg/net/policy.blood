@@ -142,13 +142,13 @@ test "only a top-level navigation goes from a public page to a local address" {
     let c = Config { relay_port: 1 }
     let here = "http://localhost:3000/"
     let far = "https://login.example/"
-    assert local_request_allowed(c, "localhost", true, [far]) && local_request_allowed(c, "login.example", false, [far])
-    assert local_request_allowed(c, "localhost", false, [here]) && local_request_allowed(c, "127.0.0.1", false, [here, here])
+    assert local_request_allowed(c, "localhost", true, [far.clone()]) && local_request_allowed(c, "login.example", false, [far.clone()])
+    assert local_request_allowed(c, "localhost", false, [here.clone()]) && local_request_allowed(c, "127.0.0.1", false, [here.clone(), here.clone()])
     for target in ["localhost", "LOCALHOST.", "app.localhost", "127.0.0.1", "[::1]", "192.168.1.5", "devbox"] {
-        assert !local_request_allowed(c, target, false, [far])
-        assert !local_request_allowed(c, target, false, [here, far]) && !local_request_allowed(c, target, false, [far, here])
+        assert !local_request_allowed(c, target, false, [far.clone()])
+        assert !local_request_allowed(c, target, false, [here.clone(), far.clone()]) && !local_request_allowed(c, target, false, [far.clone(), here.clone()])
         assert !local_request_allowed(c, target, false, []) && !local_request_allowed(c, target, false, ["null"])
-        assert local_request_allowed(Config {}, target, false, [far])
+        assert local_request_allowed(Config {}, target, false, [far.clone()])
     }
 }
 
