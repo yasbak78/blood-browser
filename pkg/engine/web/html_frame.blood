@@ -70,17 +70,20 @@ priv fn frame_access(h: Host, a: u32, b: u32) -> bool {
     // Before headers a same-origin child has a separate, observable initial blank.
     let pending: view View = frame_view(h, b)
     if pending.sniffing { return false }
-    if !pending.blank && pending.phase is .Requested {
+    // A pending about:blank#fragment already inherits its creator. Apply the
+    // response guard only to a target with a principal of its own.
+    let principal = frame_principal(h, b)
+    if !pending.blank && pending.phase is .Requested && principal == b {
         let url: view str = frame_tree(h, b).url
         if !url.starts_with("http:") && !url.starts_with("https:") { return false }
         if pending.parent == NO_SLOT || frame_origin(h, pending.parent) != frame_origin(h, b) { return false }
     }
-    if frame_principal(h, a) == frame_principal(h, b) { return true }
+    if frame_principal(h, a) == principal { return true }
     let origin = frame_origin(h, a)
     let other = frame_origin(h, b)
     if origin == "null" || other == "null" { return false }
     let x: view str = frame_view(h, frame_principal(h, a)).domain
-    let y: view str = frame_view(h, frame_principal(h, b)).domain
+    let y: view str = frame_view(h, principal).domain
     // Both have to have relaxed their origin, or neither.
     if x.is_empty() && y.is_empty() { return origin == other }
     x == y && origin[..origin.find(":") ?? 0] == other[..other.find(":") ?? 0]

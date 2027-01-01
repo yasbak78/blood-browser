@@ -1,7 +1,7 @@
 namespace web
 
 priv fn pdf_test_head(url: str, mime: str, attachment: bool = false) -> net.Head {
-    let fields = [net.Header { name: "content-type", value: base.own(mime) }]
+    let fields: Vec<net.Header> = [net.Header { name: "content-type", value: base.own(mime) }]
     if attachment { fields.push(net.Header { name: "content-disposition", value: "Attachment; filename=test.pdf" }) }
     net.Head { status: 200, status_text: "OK", url: base.own(url), redirected: true, headers: move fields, protocol: "h2" }
 }
