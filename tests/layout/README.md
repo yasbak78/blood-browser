@@ -43,12 +43,23 @@ element rectangles, text ranges and sizes at load and after six seeded edits
 when the body contains elements. It compares observable geometry, not which
 layout optimizations ran. Give one binary twice for a control.
 
+Pass `--large-edits` to sample three more states after the seeded edits:
+remove the largest remaining child subtree of the body (or document element
+if there is no body), replace the remaining children with one new element,
+then restore the original child nodes in order. Size is DOM node count,
+including text and open shadow trees, not layout box count. If the root
+is empty the removal is a no-op. Use `--edits 0 --large-edits` to run only
+these changes after load.
+
 Each trace uses a new offline context, so it does not test warm state across
 navigations. A page still marked `reftest-wait` after two additional seconds
 is unsupported. After load, fonts and animation frames the runner sends
 one bubbling `TestRendered` to a waiting root and waits for the class to clear,
-then waits for fonts and two more frames. This does not implement testdriver
-commands or judge testharness assertions.
+then waits for fonts and two more frames. For main documents that request
+`/resources/testharnessreport.js`, the lab reporter disables the on-page
+results table. The comparison waits up to five seconds for harness completion
+before sampling; harness errors and timeouts are unsupported. It does not
+implement testdriver commands or judge individual testharness assertions.
 
 Each sample walks text and elements again, including open shadow trees,
 SVG, foreignObject and accessible child documents. Inaccessible, incomplete

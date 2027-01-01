@@ -49,3 +49,15 @@ test('each sample rereads geometry inside details and hidden wrappers', () => {
     assert.ok(differs([['load', before]], [['load', JSON.parse(boxes())]]));
   } finally { delete globalThis.document; }
 });
+
+test('style edits can target foreign namespace elements without a style object', async () => {
+  const { edit } = await import('./boxes.mjs');
+  const attrs = new Map([['style', 'color:red']]);
+  const foreign = { getAttribute: name => attrs.get(name), setAttribute: (name, value) => attrs.set(name, value) };
+  globalThis.document = { body: { querySelectorAll: () => [foreign] } };
+  globalThis.window = {};
+  try {
+    assert.equal(edit(2), 'style');
+    assert.match(attrs.get('style'), /^color:red;.+/);
+  } finally { delete globalThis.document; delete globalThis.window; }
+});
