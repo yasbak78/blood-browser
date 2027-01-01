@@ -34,6 +34,9 @@ function fixtures() {
   for (const [ext,codec] of [['webm','libvpx'],['mp4','libx264']]) {
     const b = fixture('red.'+ext,'video/'+ext,[...source('red'),'-c:v',codec])
     fixture('blue.'+ext,'video/'+ext,[...source('blue'),'-c:v',codec])
+    // Relabel the same YUV samples (81,90,240), without scaling them.
+    fixture('marked.'+ext,'video/'+ext,[...source('red'),'-vf','setparams=range=full:colorspace=bt709',
+      '-pix_fmt','yuv420p','-colorspace','bt709','-color_range','pc','-c:v',codec])
     add('/cut.'+ext,'video/'+ext,b.subarray(0,Math.floor(b.length/2)))
     add('/bad.'+ext,'video/'+ext,Buffer.from('invalid'))
   }
@@ -171,6 +174,10 @@ function install() {
 function colour(rgb,blue=false) {
   assert.ok(rgb[blue?2:0]>210 && rgb[1]<40 && rgb[blue?0:2]<40 && (rgb.length===3 || rgb[3]===255),JSON.stringify(rgb))
 }
+function exactRed(pixel,expected) {
+  assert.ok(pixel[3]===255 && expected.every((v,i)=>Math.abs(pixel[i]-v)<=3),
+    'got '+pixel+' expected '+expected+' within three code values')
+}
 const server = http.createServer((req,res)=>{
   const f = files.get(req.url)
   if (!f) return res.writeHead(404).end()
@@ -268,8 +275,16 @@ async function suite() {
         return decoded.getChannelData(0).some(x=>Math.abs(x)>0.001)
       },file,types)
       if (file.endsWith('.wav')) assert.equal(result,true)
-      else colour(result)
+      else exactRed(result,[254,0,0])
       return result
+    })
+  }
+  for (const name of ['marked.webm','marked.mp4']) {
+    await test('explicit full-range BT.709 '+name,async()=>{
+      await navigate()
+      const p = await run(async file=>{const v=await play(file);v.pause();return sample(v)},name)
+      exactRed(p,[255,36,10])
+      return p
     })
   }
   for (const name of ['aac.mp4','libopus.webm','libvorbis.webm']) {
@@ -310,7 +325,7 @@ async function suite() {
   await test('1080p display crop and canvas',async()=>{
     await navigate()
     const [w,h,p] = await run(async()=>{const v=await play('hd.mp4');v.pause();return [v.videoWidth,v.videoHeight,sample(v)]})
-    assert.deepEqual([w,h],[1920,1080]);colour(p)
+    assert.deepEqual([w,h],[1920,1080]);exactRed(p,[255,24,0])
     return [w,h,p]
   })
   for (const ext of ['webm','mp4','wav']) for (const kind of ['bad','cut']) {

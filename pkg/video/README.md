@@ -4,6 +4,14 @@ The page owns the response, clock and current RGBA picture. Neither this
 package nor the page opens an audio device. Playback is silent. The page
 painter and canvas read the same picture, with origin restrictions on canvas.
 
+Colour conversion supports BT.601 and BT.709 in limited and full range.
+AVC VUI fields take precedence over MP4 nclx/nclc, with WebM Colour used
+for VP8. When unmarked, pictures below 720 lines use BT.601 and taller
+pictures use BT.709, with limited range by default. Other matrices such
+as BT.2020 are approximated with the same height rule. Matrix code zero
+is treated as absent. HDR transfer functions and gamut mapping are outside
+this conversion.
+
 - WebM accepts finite, unlaced VP8 video. The decoder maintains last, golden
   and alternate references across frames. A seek restarts from a key frame.
   The intra-frame code derives from Anomaly's MIT-licensed image package
@@ -67,7 +75,7 @@ one key frame, no lookahead and target rates of 400 kbit/s and 2 Mbit/s.
 One warm-up pass precedes two timed passes. Wall time includes decoding,
 filtering, RGBA conversion and allocation, excluding demux and painting.
 
-| Size | Timed frames | Mean ms | Median ms | p95 ms | Max ms | Over 33.33 ms |
+| Size | Timed frames | Mean ms | p50 ms | p95 ms | Max ms | Over 33.33 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 320×240 | 60 | 2.09 | 2.08 | 2.64 | 2.99 | 0 |
 | 1280×720 | 60 | 22.76 | 22.73 | 29.75 | 32.26 | 0 |
