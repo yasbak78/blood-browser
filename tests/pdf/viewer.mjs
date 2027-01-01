@@ -8,11 +8,12 @@ import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { readPng } from '../raster/png.mjs'
-import { files, asset } from './fixtures.mjs'
+import { files, asset, links } from './fixtures.mjs'
 
 const script = process.argv[3] === '--script'
 const exe = resolve(process.argv[2])
 const hits = []
+let referrer
 let wrapper
 if (script) {
   const body = readFileSync(new URL('../../pkg/engine/web/pdf_viewer.blood',import.meta.url),'utf8')
@@ -29,11 +30,18 @@ function serve(q,r) {
   const html = text=>r.writeHead(200,{'content-type':'text/html'}).end('<!doctype html><body style="margin:0">'+text)
   if (name === '/embed') return html('<embed src="/sample.pdf" type="'+(script?'text/html':'application/pdf')+'" width="1280" height="720">')
   if (name === '/iframe') return html('<iframe id="f" src="/redirect" style="border:none;width:1280px;height:720px"></iframe>')
-  if (name === '/two') return html('<iframe width="600" height="600" src="/sample.pdf"></iframe><iframe width="600" height="600" src="'+other+'/text.pdf"></iframe>')
+  if (name === '/two') return html('<iframe width="600" height="600" src="/sample.pdf"></iframe><iframe width="600" height="600" src="'+(script?base:other)+'/text.pdf"></iframe>')
+  if (name === '/clicked') {
+    referrer = q.headers.referer || ''
+    return html('<title>clicked</title>')
+  }
   if (name === '/away') return html('<title>safe</title>Done')
   const file = name.replace(/^\/bytes\//,'/')
   if (files.has(file)) {
-    if (script && file===name) return html('<script src="/viewer.js"></script>')
+    if (script && file===name) {
+      r.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'")
+      return html('<script src="/viewer.js"></script>')
+    }
     return r.writeHead(200,{'content-type':'application/pdf'}).end(files.get(file))
   }
   r.writeHead(404).end()
@@ -41,11 +49,12 @@ function serve(q,r) {
 const servers = [createServer(serve),createServer(serve)]
 for (const s of servers) await new Promise(r=>s.listen(0,'127.0.0.1',r))
 const [base, other] = servers.map(s=>'http://127.0.0.1:'+s.address().port)
+links(base)
 const home = mkdtempSync(join(tmpdir(),'pdf-test-'))
 const env = Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(SystemRoot|windir|Path|ProgramFiles.*|ComSpec|SystemDrive|PATHEXT|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|OS|ProgramData|PUBLIC)$/i.test(k)))
 Object.assign(env,{HOME:home,TEMP:home,TMP:home,USERPROFILE:home,APPDATA:join(home,'roaming'),LOCALAPPDATA:join(home,'local'),BLOOD_TRANSFER_ROOT:join(home,'transfer')})
 for (const p of [env.APPDATA,env.LOCALAPPDATA,env.BLOOD_TRANSFER_ROOT]) mkdirSync(p)
-const child = spawn(exe,['--headless','--no-first-run','--disable-background-networking','--remote-debugging-pipe','--wait-for-navigation','--window-size=1280,720','--user-data-dir='+join(home,'data')],{cwd:home,env,windowsHide:true,stdio:['ignore','ignore','pipe','pipe','pipe']})
+const child = spawn(exe,['--headless','--enable-back-forward-cache','--no-first-run','--disable-background-networking','--remote-debugging-pipe','--wait-for-navigation','--window-size=1280,720','--user-data-dir='+join(home,'data')],{cwd:home,env,windowsHide:true,stdio:['ignore','ignore','pipe','pipe','pipe']})
 const exit = once(child,'exit')
 const alarm = setTimeout(()=>{ child.kill(); process.exit(2) },50000)
 let buf = Buffer.alloc(0), id = 0, session, err = ''
@@ -97,6 +106,10 @@ try {
   await send('Page.enable')
   await send('Runtime.enable')
   for(const path of ['/embed','/iframe','/sample.pdf','/blank.pdf','/text.pdf','/image.pdf','/twenty.pdf#page=20&zoom=100','/two']) {
+    if (path==='/two'&&!script) {
+      await go('/away')
+      await send('Blood.allowLocalAddress',{origin:base,host:'127.0.0.1',port:servers[1].address().port})
+    }
     await go(path)
     await wait(1000)
     const c=await pixels()
@@ -107,6 +120,7 @@ try {
       assert.equal(title,'text.pdf')
       assert.match(await ev('document.body.textContent'),/Reading PDF/)
       assert.match(JSON.stringify(await send('Accessibility.getFullAXTree')),/Reading PDF/)
+      assert(await ev('window.find("Reading PDF")'))
       assert.match(await ev('getSelection().selectAllChildren(document.body);getSelection().toString()'),/Reading PDF/)
       assert(c.black>0)
     } else if(path==='/image.pdf') assert(c.red>50&&c.blue>50)
@@ -129,10 +143,36 @@ try {
       }
       if ((path==='/iframe'||path==='/two')&&!script) {
         assert(await ev('Array.from(document.querySelectorAll("iframe")).every(f=>{try{return !f.contentDocument&&!f.contentWindow.document}catch(e){return !f.contentDocument}})'))
+        const children=(await send('Page.getFrameTree')).frameTree.childFrames
+        assert.equal(children.length,path==='/two'?2:1)
+        for (const {frame} of children) {
+          const world=await send('Page.createIsolatedWorld',{frameId:frame.id,worldName:'pdf-test'})
+          const a=await send('Runtime.evaluate',{contextId:world.executionContextId,returnByValue:true,
+            expression:'(()=>{try{void parent.document;return false}catch(e){return origin==="null" && !!document.querySelector("canvas")}})()'})
+          assert.equal(a.result.value,true)
+        }
         assert.equal(await ev('fetch("/sample.pdf").then(r=>r.text()).then(t=>t.slice(0,5))'),'%PDF-')
       }
     }
   }
+  await go('/links.pdf#zoom=100')
+  await wait(650)
+  const hrefs=await ev('Array.from(document.links,a=>a.href)')
+  assert.deepEqual(hrefs,[base+'/clicked','https://example.invalid/'])
+  await ev('window.restored=false;addEventListener("pageshow",e=>window.restored=e.persisted);void 0')
+  const point=await ev('(()=>{const a=document.querySelector("a");a.click();const r=a.getBoundingClientRect();return {x:r.left+5,y:r.top+5}})()')
+  await wait(200)
+  assert(!hits.includes('/clicked'))
+  for (const type of ['mousePressed','mouseReleased']) {
+    await send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1})
+  }
+  await wait(600)
+  assert.equal(await ev('document.title'),'clicked')
+  assert.equal(referrer,'')
+  await ev('history.back();void 0')
+  await wait(1000)
+  assert.equal(await ev('window.restored'),true)
+  assert(await ev('!!document.querySelector("canvas")'))
   await go('/twenty.pdf')
   await go('/away')
   assert.equal(await ev('document.title+document.querySelectorAll("canvas").length'),'safe0')
@@ -152,4 +192,3 @@ try {
   clearTimeout(alarm)
   rmSync(home,{recursive:true,force:true,maxRetries:3})
 }
-

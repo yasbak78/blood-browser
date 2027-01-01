@@ -165,7 +165,7 @@ priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
         h.view.referer_policy = net.response_referrer_policy(head.headers)
     }
     // The header asks for the same as `<meta http-equiv=refresh>`, and comes before one.
-    if !attached && parse_refresh(header(head, "refresh")) is .Some(r) {
+    if !attached && kind != "application/pdf" && parse_refresh(header(head, "refresh")) is .Some(r) {
         declare_refresh(mut h, r)
     }
     h.view.head = .Some(move head)
@@ -203,14 +203,21 @@ priv fn take_type(mut h: Host, kind: str, charset: str) {
     h.view.shape = if is_feed(kind) { .Text } else { shape }
     h.view.phase = .Loading
     h.doc.content_type = if is_feed(kind) { "text/plain" } else { base.own(kind) }
+    if shape is .Pdf { pdf_policy(mut h) }
     if shape is .Html { begin_parse(mut h, charset) }
     h.view.charset = base.own(charset)
 }
 
 priv fn on_data(mut h: Host, bytes: [u8]) {
     if h.view.phase is .Failed || h.view.barred { return }
-    if h.view.sniffing {
+    if h.view.sniffing || h.view.shape is .Pdf {
+        if !pdf_fits(h.view.body.len(), bytes.len()) {
+            h.view.barred = true
+            fail_document(mut h, .Unsupported, "PDF exceeds 100 MiB")
+            return
+        }
         h.view.body.push_bytes(bytes)
+        if !h.view.sniffing { return }
         if h.view.body.len() < 1445 { return }
         sniffed(mut h)
         return
@@ -411,6 +418,10 @@ priv fn on_failed(mut h: Host, move p: Pending, kind: net.ErrorKind, message: st
 /// The current document can't be shown. The page itself fails. A frame gets a document that says so, of an
 /// origin of its own: its element hears `load` as for any other, and learns no more.
 priv fn fail_document(mut h: Host, kind: LoadFail, message: str) {
+    if h.view.shape is .Pdf || h.view.sniffing {
+        h.view.body = std.bytes.Bytes.new()
+        h.view.sniffing = false
+    }
     h.view.parser.clear()
     if h.view.parent != NO_SLOT && !h.view.retired {
         // Objects and embeds report failed loads, including an unsupported sniffed type.
@@ -491,6 +502,7 @@ priv fn build_document(mut h: Host) {
                 return
             }
         }
+        .Pdf => { pdf_document(mut h, move body); return }
         .Image => image_document(mut h, std.bytes.Bytes.into_vec(move body))
         _ => {
             let mime = h.doc.content_type.clone()

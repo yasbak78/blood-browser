@@ -44,6 +44,7 @@ pub enum NativeMod {
     ClipboardNative
     DomNatives
     FinishJob
+    PdfAsset
     Gl
     IdentityCallback
     LoopCall
@@ -102,6 +103,7 @@ pub fn invoke_native(mut rt: Runtime, module: u32, id: u32, base: u32, argc: u32
         .ClipboardNative => web.clipboard_native(mut rt, id, base, argc)
         .DomNatives => web.dom_natives(mut rt, id, base, argc)
         .FinishJob => web.finish_job(mut rt, id, base, argc)
+        .PdfAsset => web.pdf_asset(mut rt, id, base, argc)
         .Gl => web.gl_dispatch(mut rt, id, base, argc)
         .IdentityCallback => web.identity_callback(mut rt, id, base, argc)
         .LoopCall => web.loop_call(mut rt, id, base, argc)

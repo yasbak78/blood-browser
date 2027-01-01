@@ -65,7 +65,12 @@ priv fn frame_origin(h: Host, doc: u32) -> str {
 pub fn Host.is_boxed(h: Host, doc: u32) -> bool { doc < h.documents() && frame_view(h, doc).opaque_origin }
 
 priv fn frame_access(h: Host, a: u32, b: u32) -> bool {
-    if a == b || frame_principal(h, a) == frame_principal(h, b) { return true }
+    if a == b { return true }
+    // A response may redirect to a PDF. Don't let an embedder install code in the
+    // uncommitted document's realm before the final principal is known.
+    let pending: view View = frame_view(h, b)
+    if (!pending.blank && pending.phase is .Requested) || pending.sniffing { return false }
+    if frame_principal(h, a) == frame_principal(h, b) { return true }
     let origin = frame_origin(h, a)
     let other = frame_origin(h, b)
     if origin == "null" || other == "null" { return false }
@@ -144,6 +149,7 @@ priv fn retire_frame(mut h: Host, n: base.NodeId) {
     let held = !h.parked[child].view.scripts.loaded && !(h.parked[child].view.phase is .Failed)
     if held && h.view.pending > 0 { h.view.pending -= 1 }
     h.parked[child].view.retired = true
+    if h.parked[child].view.shape is .Pdf { h.parked[child].view.body = std.bytes.Bytes.new() }
     h.parked[child].view.refresh = .None
     h.parked[child].view.script_urls.clear()
     stop_workers_of(mut h, child)

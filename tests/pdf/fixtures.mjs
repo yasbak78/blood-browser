@@ -20,9 +20,9 @@ function benchmark(blank){
 }
 
 const zip=(props,data)=>{const b=z.deflateSync(data);return "<< "+props+" /Filter /FlateDecode /Length "+b.length+" >>\nstream\n"+b.toString("latin1")+"\nendstream"}
-function pdf(name,ops,resources="",other=[]){
+function pdf(name,ops,resources="",other=[],fields=""){
  const rows=["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Count "+ops.length+" /Kids ["+ops.map((_,i)=> (3+i*2)+" 0 R").join(" ")+"] >>"]
- for(const x of ops)rows.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 400] /Resources << "+resources+" >> /Contents "+(rows.length+2)+" 0 R >>",zip("",Buffer.from(x)))
+ for(const x of ops)rows.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 400] "+fields+" /Resources << "+resources+" >> /Contents "+(rows.length+2)+" 0 R >>",zip("",Buffer.from(x)))
  rows.push(...other)
  let s="%PDF-1.7\n%\xCA\xFE\xDE\xAD\n",xref="xref\n0 "+(rows.length+1)+"\n0000000000 65535 f \n"
  rows.forEach((x,i)=>{xref+=String(s.length).padStart(10,"0")+" 00000 n \n";s+=(i+1)+" 0 obj\n"+x+"\nendobj\n"})
@@ -36,5 +36,9 @@ pdf("text",["BT /F1 52 Tf 32 248 Td (Reading PDF) Tj 0 -85 Td /F1 33 Tf (Aa Bb 1
 const buf=Buffer.alloc(200*160*3)
 for(let i=0;i<32000;i++)buf.set([[255,32,32],[32,64,255],[255,192,0],[0,160,160]][+(i%200>=100)+2*(i>=16000)],i*3)
 pdf("image",["q 400 0 0 320 50 40 cm /Im Do Q"],"/XObject << /Im 5 0 R >>",[zip("/Type /XObject /Subtype /Image /Width 200 /Height 160 /BitsPerComponent 8 /ColorSpace /DeviceRGB",buf)])
+export function links(origin) {
+  const annots = [origin+'/clicked','https://example.invalid/','file:///no','javascript:alert','mailto:invalid']
+    .map((url,i)=>'<< /Type /Annot /Subtype /Link /Rect [20 '+(340-50*i)+' 180 '+(375-50*i)+'] /A << /S /URI /URI ('+url+') >> >>')
+  pdf('links',['0 0 1 rg 20 340 160 35 re f'],'',annots,'/Annots [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R]')
+}
 pdf("twenty",Array.from({length:20},(_,i)=>"0.1 0.3 0.9 rg 20 50 "+(20*(i+1))+" 300 re f"))
-

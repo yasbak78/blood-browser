@@ -17,6 +17,9 @@ priv fn pdf_test_start(mut h: Host, mime: str, attachment: bool = false) -> net.
 }
 
 test "PDF: route by response type and respect attachment and explicit text" {
+    assert !document_download(pdf_test_head("https://host.test/a", "application/pdf"))
+    assert document_download(pdf_test_head("https://host.test/a", "application/pdf", true))
+    assert document_download(pdf_test_head("https://host.test/a", "application/octet-stream"))
     let h = Host.offline()?
     defer h.close()
     let id = pdf_test_start(mut h, "Application/PDF; charset=binary")
@@ -67,6 +70,11 @@ test "PDF: each embedded document has a separate principal and navigation retire
         assert frame_view(h, i).shape is .Pdf && frame_view(h, i).opaque_origin
         assert !frame_access(h, 0, i) && !frame_access(h, i, 0)
     }
+    h.enter(1)
+    assert saves_answer(h, pdf_test_head("https://host.test/x", "application/pdf", true))
+    h.view.no_downloads = true
+    assert !saves_answer(h, pdf_test_head("https://host.test/x", "application/pdf", true))
+    h.enter(0)
     assert !frame_access(h, 1, 2) && !frame_access(h, 2, 1)
     let owner = frame_view(h, 2).owner
     retire_frame(mut h, owner)
@@ -87,3 +95,35 @@ test "PDF: sandbox without scripts does not acquire a viewer script" {
     assert frame_view(h, 1).sandbox_scripts && frame_view(h, 1).body.is_empty()
 }
 
+test "PDF: no opener-installed script can survive an inline or undecided response" {
+    provide { jsjit.RunGenerated.Off } {
+        let p = input_page("<title>opener</title>")?
+        defer p.close()
+        let _ = p.evaluate("var w=open('/file');w.marker=17")?
+        let doc = p.host.tops[1].doc
+        p.host.enter(doc)
+        let url = "https://events.test/file"
+        assert p.host.view.blank && p.host.view.scripts.realm != NO_SLOT
+        assert !p.keep_window(url, [net.Header { name: "content-type", value: "application/pdf" }])
+        assert !p.keep_window(url, [])
+        assert p.keep_window(url, [net.Header { name: "content-type", value: "text/html" }])
+        p.host.enter(0)
+    }
+}
+
+test "PDF: sniff only when no explicit type was supplied and release failed transfers" {
+    let h = Host.offline()?
+    defer h.close()
+    let id = pdf_test_start(mut h, "")
+    h.on_event(.Data { id, bytes: std.bytes.of_str("%PD") })
+    h.on_event(.Done { id, bytes: std.bytes.of_str("F-1.7\n%%EOF") })
+    assert h.view.shape is .Pdf && h.view.opaque_origin && h.view.self_made
+}
+
+test "PDF: bundled resources inflate from individual exact names only" {
+    assert pdf_unpack("build/pdf.min.mjs").len() > 450000
+    assert pdf_unpack("build/pdf.worker.min.mjs").len() > 1200000
+    assert !pdf_unpack("standard_fonts/LiberationSans-Regular.ttf").is_empty()
+    assert !pdf_unpack("cmaps/78-H.bcmap").is_empty()
+    assert pdf_unpack("cmaps/../LICENSE").is_empty()
+}

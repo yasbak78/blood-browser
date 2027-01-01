@@ -387,7 +387,7 @@ pub struct ImageUse {
 
 /// How a document's bytes become a tree.
 @derive(Copy, Eq, Show)
-pub enum Shape { Html, Xml, Svg, Image, Text }
+pub enum Shape { Html, Xml, Svg, Image, Text, Pdf }
 
 /// What a request is for.
 pub enum Load {

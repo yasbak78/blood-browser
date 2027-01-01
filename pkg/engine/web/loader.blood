@@ -46,6 +46,7 @@ priv fn is_text_type(t: str) -> bool { net.is_text_type(t) }
 /// How a response of this type is shown, or `None` when Chrome would download it.
 pub fn shape_of(t: str) -> Option<Shape> {
     if t == "text/html" { return .Some(.Html) }
+    if t == "application/pdf" { return .Some(.Pdf) }
     if t == "image/svg+xml" { return .Some(.Svg) }
     if is_xml_type(t) { return .Some(.Xml) }
     if t.starts_with("image/") { return .Some(.Image) }
@@ -188,7 +189,8 @@ pub fn Host.request(mut h: Host, move req: net.Request, move what: Load, frame_b
     if h.css_pictures { req.from_css = true }
     let timing = timing_request(h, req)
     let reg = service_route(mut h,req)
-    let id = if h.active >= MAX_OPEN || !csp_request(mut h, req, what) { refuse_request(mut h) } else if reg != NO_SLOT { service_request(mut h,reg,move req) } else if req.url.starts_with("blob:") { blob_request(mut h, req, frame_blob) } else { h.io.start(move req) }
+    let denied = h.view.shape is .Pdf && !(what is .Document)
+    let id = if denied || h.active >= MAX_OPEN || !csp_request(mut h, req, what) { refuse_request(mut h) } else if reg != NO_SLOT { service_request(mut h,reg,move req) } else if req.url.starts_with("blob:") { blob_request(mut h, req, frame_blob) } else { h.io.start(move req) }
     timing_start(mut h, id.raw, move timing)
     h.loads.insert(id.raw, Pending { doc: h.at, what: move what })
     h.active += 1
