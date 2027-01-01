@@ -8,31 +8,38 @@ pub struct Movie {
     pub bytes: Vec<u8> = []
     pub decoder: Vec<video.Decoder> = []
     pub next: u64 = 0
+    pub avc: i32 = 0
+    pub input: u64 = 0
+    pub draining: bool = false
+    pub played: bool = false
     pub opaque: bool = true
     pub reserve: u64 = 0
 }
 
 priv fn video_clear(mut h: Host, i: u32) {
     if h.html_api.media[i].movie.bytes.is_empty() { return }
+    let id = h.html_api.media[i].movie.avc
+    if id > 0 { h.retired_video.push(id) }
     h.html_api.media[i].movie = Movie {}
     let pic = h.html_api.media[i].picture
     if pic < h.pictures.items.len() { h.pictures.items[pic] = .Broken }
     h.view.layout_dirty = true
 }
 
-priv fn video_arrived(mut h: Host, i: u32, generation: u64, move bytes: Vec<u8>, opaque: bool) {
+priv fn video_arrived(mut h: Host, i: u32, generation: u64, move bytes: Vec<u8>, opaque: bool, mp4: bool = false) {
     if i >= h.html_api.media.len() || h.html_api.media[i].generation != generation { return }
-    if (try video.webm(bytes)) is .Ok(track) {
+    let parsed = if mp4 { try video.mp4(bytes) } else { try video.webm(bytes) }
+    if move parsed is .Ok(track) {
         // Include reference planes, padded macroblocks, current and previous
         // RGBA pictures and scratch space in the page-wide reservation.
-        let reserve = bytes.len() + track.samples.len()*32 + 24*(track.width.to_u64()+15)*(track.height.to_u64()+15)
+        let reserve = bytes.len() + track.samples.len()*48 + track.config.len() + (if mp4 { 48u64 } else { 24u64 })*(track.width.to_u64()+15)*(track.height.to_u64()+15)
         let total = reserve
         for m in h.html_api.media { total += m.movie.reserve }
         if total <= 128_000_000 {
             let duration = track.duration
             h.html_api.media[i].movie = Movie { track: move track, bytes: move bytes, opaque, reserve }
             h.view.layout_dirty = true
-            if (try video_step(mut h, i, true)) is .Ok(true) {
+            if mp4 || (try video_step(mut h, i, true)) is .Ok(true) {
                 media_ready(mut h, i, generation, duration)
                 return
             }
@@ -71,17 +78,20 @@ priv fn video_step(mut h: Host, i: u32, preload: bool = false) -> bool fails { v
         count += 1
         budget += w*height
         if s.invisible || px.is_empty() { continue }
-        let pic = h.html_api.media[i].picture
-        let bm = raster.Bitmap { w, h: height, px: move px }
-        if pic < h.pictures.items.len() { h.pictures.items[pic] = .Pixels(move bm) }
-        else {
-            h.html_api.media[i].picture = h.pictures.items.len().to_u32()
-            h.pictures.items.push(.Pixels(move bm))
-        }
+        video_picture(mut h,i,raster.Bitmap { w, h:height, px:move px })
     }
     let pic = h.html_api.media[i].picture
     if (preload || m.next == n) && (pic >= h.pictures.items.len() || h.pictures.items[pic] is .Broken) { fail video.Error.Malformed }
     m.next == end
+}
+
+priv fn video_picture(mut h: Host, i: u32, move bm: raster.Bitmap) {
+    let pic = h.html_api.media[i].picture
+    if pic < h.pictures.items.len() { h.pictures.items[pic] = .Pixels(move bm) }
+    else {
+        h.html_api.media[i].picture = h.pictures.items.len().to_u32()
+        h.pictures.items.push(.Pixels(move bm))
+    }
 }
 
 priv fn video_sizes(h: Host, mut out: Map<u32, layout.Replaced>) {

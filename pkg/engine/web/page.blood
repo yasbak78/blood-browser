@@ -93,6 +93,7 @@ pub fn deadline_in(timeout_ms: u64) -> u64 {
 
 /// Handle events until one has been handled or `until` has passed. False when time is up.
 pub fn Page.pump(mut p: Page, until: u64) -> bool needs { jsjit.RunGenerated } {
+    if !p.host.retired_video.is_empty() { video_collect(mut p.host) }
     if now() >= until { return false }
     if pending_navigation(mut p) { return true }
     let progress = pump_one(mut p, until)

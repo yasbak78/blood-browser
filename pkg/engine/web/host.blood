@@ -470,6 +470,7 @@ pub linear struct Host {
     pub canvases: CanvasBook = CanvasBook {}
     pub platform: Platform = Platform {}
     pub events: Events = Events {}
+    pub retired_video: Vec<i32> = []
     pub html_api: HtmlState = HtmlState {}
     pub io: net.Handle
     pub jit_stats: Vec<u64> = []

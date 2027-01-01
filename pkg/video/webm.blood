@@ -6,13 +6,15 @@ namespace video
 pub enum Error { Malformed, Unsupported }
 
 @derive(Copy)
-pub struct Sample { pub at: u64, pub size: u64, pub time: f64, pub key: bool, pub invisible: bool = false }
+pub struct Sample { pub at: u64, pub size: u64, pub time: f64, pub key: bool, pub invisible: bool = false, pub pts: i64 = 0 }
 
 pub struct Track {
     pub width: u32 = 0
     pub height: u32 = 0
     pub duration: f64 = 0.0
     pub samples: Vec<Sample> = []
+    pub nal_bytes: u64 = 0
+    pub config: Vec<u8> = []
 }
 
 priv fn dimensions(w: u64, h: u64) -> bool {

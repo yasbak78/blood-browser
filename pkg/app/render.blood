@@ -96,6 +96,7 @@ priv fn run_job(job: Job, timezone: str, move io: net.Handle, mut cache: web.Wor
     }
     let opened = std.perf.now_ns()
     let page = web.Page.open(move io, page_options(job))
+    defer web.release_video_decoders()
     page.host.attach_jit(move port)
     page.host.o.replay_tasks = replay
     page.host.o.replay_io = replay_io

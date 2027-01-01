@@ -19,6 +19,7 @@ pub fn Page.checkpoint_blocker(p: Page) -> str {
     if p.top != 0 || h.at != 0 || h.documents() != 1 || !h.tops.is_empty() { return "more than one document" }
     if !p.active.is_empty_linear() { return "a script is running" }
     if h.active != 0 || h.awaited.is_some() { return "requests in flight" }
+    if video_live(h) { return "active native video decoder" }
     if h.unsettled { return "page did not settle" }
     if h.closing { return "document is closing" }
     if h.view.pending != 0 { return "rendering pending" }

@@ -348,6 +348,7 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
     let seed = std.bytes.load_u64_le(io.seed, 0)
     let events = io.rx.sink()
     let page = web.Page.open(move io, page_options_of(config))
+    defer web.release_video_decoders()
     page.host.attach_jit(move jit)
     page.prepare_navigation(window)
     page.lend_sheet(mut window)

@@ -5,8 +5,13 @@ test "only playable media formats are advertised" {
         ("video/webm; codecs=\"vp8,opus\"", ""), ("video/webm; codecs=vp9", ""), ("audio/mpeg", ""),
         ("audio/wav", "maybe"), ("AUDIO/X-WAV; codecs=\"1\"", "probably"), ("audio/wave", "maybe"),
         ("audio/wav;codecs=3", ""), ("audio/wav; codecs=\"1, opus\"", ""), ("audio/wav;codecs=1.0", "")] {
-        assert HTMLMediaElement_can_play_type(t) == want
+        assert playable_type(t,false) == want
     }
+    assert playable_type("video/mp4; codecs=\"avc1.64001F\"",false) == ""
+    assert playable_type("video/mp4",true) == "maybe"
+    assert playable_type("video/mp4; codecs=\"avc1.64001F\"",true) == "probably"
+    assert playable_type("video/mp4; codecs=\"avc1.42E01E,mp4a.40.2\"",true) == ""
+    assert playable_type("video/mp4; codecs=avc1.6e0001",true) == ""
 }
 
 priv fn wav_header(format: u16, channels: u16, rate: u32, byte_rate: u32, align: u16, data: u32) -> Vec<u8> {

@@ -36,6 +36,7 @@ priv fn cacheable_view(v: View) -> bool {
 }
 
 pub fn Page.can_park(p: Page) -> bool {
+    if video_live(p.host) { return false }
     if p.top != 0 || p.host.at != 0 || p.host.unsettled || !p.host.tops.is_empty() ||
        !p.host.loads.is_empty() || !p.host.bound.is_empty() || !p.host.scheduler.micro.is_empty() ||
        !p.host.platform.workers.is_empty() || !p.host.services.registrations.is_empty() ||

@@ -1,0 +1,93 @@
+/// A decoder belongs to one element on the page thread. Commands carry
+/// generation numbers only. A page boundary also drops any outstanding
+/// handles from detached documents and interrupted loads in pooled workers.
+namespace web
+
+priv fn avc_command(op: i32, id: i32 = 0, w: u32 = 0, h: u32 = 0, pts: i64 = 0, data: [u8] = b"") -> i32 needs { jsjit.RunGenerated } {
+    let unused: [u8;1] = [0]
+    jsjit.RunGenerated.avc(op,id,w,h,pts,data,mut unused)
+}
+
+pub fn release_video_decoders() needs { jsjit.RunGenerated } {
+    if std.os.target() is .Windows { let _ = avc_command(6) }
+}
+
+priv fn video_live(h: Host) -> bool {
+    if !h.retired_video.is_empty() { return true }
+    for m in h.html_api.media { if m.movie.avc > 0 { return true } }
+    false
+}
+
+priv fn video_collect(mut h: Host) needs { jsjit.RunGenerated } {
+    for id in h.retired_video { let _ = avc_command(5,id) }
+    h.retired_video.clear()
+}
+
+priv fn avc_close(mut m: Movie) needs { jsjit.RunGenerated } {
+    if m.avc > 0 { let _ = avc_command(5,m.avc) }
+    m.avc = 0
+    m.draining = false
+}
+
+/// Process at most four access units and one displayed frame per turn.
+/// Output is in presentation order, input in decode order. Drain even a
+/// one-frame movie, because the transform may delay its first output.
+priv fn avc_step(mut h: Host, i: u32) -> bool needs { jsjit.RunGenerated } fails { video.Error } {
+    video_collect(mut h)
+    let pos = h.html_api.media[i].clock.position
+    // Pre-play seeks update the target but cannot activate a decoder. The
+    // first play tick presents that frame and completes the deferred seek.
+    let paused = h.html_api.media[i].clock.paused
+    let m = std.mem.replace(mut h.html_api.media[i].movie, Movie {})
+    defer { h.html_api.media[i].movie = move m }
+    if paused && !h.html_api.media[i].clock.ended && !m.played { return true }
+    let n = m.track.samples.len()
+    let w = m.track.width
+    let height = m.track.height
+    if n == 0 || w == 0 || height == 0 || w > 4096 || height > 4096 || w*height > 2_097_152 { fail video.Error.Malformed }
+    let target: u64 = 0
+    let hi = n
+    while target+1 < hi {
+        let mid = (target+hi)/2
+        if m.track.samples[mid].time <= pos { target = mid } else { hi = mid }
+    }
+    if m.next == target+1 { return true }
+    if m.avc == 0 || target+1 < m.next || target >= m.next+8 {
+        let key = target
+        while key > 0 && !m.track.samples[key].key { key -= 1 }
+        if m.avc == 0 || target+1 < m.next || key > m.next {
+            avc_close(mut m)
+            m.avc = avc_command(1,0,w,height)
+            if m.avc <= 0 { fail video.Error.Unsupported }
+            m.next = key
+            m.input = key
+        }
+    }
+    let size = w.to_u64()*height.to_u64()*4
+    let px = std.bytes.Bytes.zeroed(size)
+    for attempt in 0..5 {
+        if m.input > m.next {
+            let r = jsjit.RunGenerated.avc(3,m.avc,0,0,0,b"",mut px.slice_mut(0,size))
+            if r < 0 { fail video.Error.Malformed }
+            if r == 1 {
+                let bm = raster.Bitmap { w, h:height, px:std.bytes.Bytes.into_vec(move px) }
+                video_picture(mut h,i,move bm)
+                m.next += 1
+                m.played = true
+                if m.next == n { avc_close(mut m) }
+                return m.next > target
+            }
+        }
+        if m.draining || m.input-m.next >= 24 { fail video.Error.Malformed }
+        if m.input == n {
+            if avc_command(4,m.avc) != 0 { fail video.Error.Malformed }
+            m.draining = true
+        } else {
+            if attempt == 4 { break }
+            let au = video.annex_b(m.bytes,m.track,m.input)?
+            if au.len() > 4_300_000 || avc_command(2,m.avc,0,0,m.track.samples[m.input].pts,au) != 0 { fail video.Error.Malformed }
+            m.input += 1
+        }
+    }
+    false
+}

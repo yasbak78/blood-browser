@@ -75,3 +75,27 @@ test "WebM preload, playback, seek, painter and canvas use the same frame" {
     assert rt.host.pictures.items[pic] is .Broken
     }
 }
+
+test "AVC metadata never starts a native decoder and unavailable playback fails closed" {
+    provide { jsjit.RunGenerated.Off } {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<video id=clip></video>")
+    rt.host.scheduler.virtual_ns = 1_000_000_000
+    check_html(mut rt, "clip.paused && clip.canPlayType('video/mp4')===''")?
+    let track = video.Track { width:32, height:32, duration:1.0, nal_bytes:4 }
+    track.samples.push(video.Sample { at:0, size:5, time:0.0, key:true })
+    rt.host.html_api.media[0].movie = Movie { track:move track, bytes:[0,0,0,1,101] }
+    media_ready(mut rt.host,0,0,1.0)
+    check_html(mut rt, "clip.readyState===1 && clip.videoWidth===32 && clip.paused")?
+    assert !video_live(rt.host)
+    check_html(mut rt, "clip.currentTime=0.5; clip.seeking")?
+    media_tick(mut rt,0)
+    assert !video_live(rt.host)
+    check_html(mut rt, "var failed=false; clip.play().catch(()=>failed=true); !clip.paused")?
+    media_tick(mut rt,0)
+    rt.run_jobs()?
+    check_html(mut rt, "failed && !clip.seeking && clip.paused && clip.error.code===3 && !clip.videoWidth")?
+    assert !video_live(rt.host)
+    }
+}

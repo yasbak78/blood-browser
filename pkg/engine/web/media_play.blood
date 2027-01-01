@@ -58,10 +58,17 @@ priv fn media_tick(mut rt: js.Runtime, i: u32) needs { jsjit.RunGenerated } {
     if rt.host.html_api.media_ix.lookup(html_key(rt.host, n)) != .Some(i) { return }
     media_sync(mut rt.host, i)
     if !rt.host.html_api.media[i].movie.bytes.is_empty() {
-        match try video_step(mut rt.host, i) {
+        let waiting = avc_waiting(rt.host, i)
+        let step = if rt.host.html_api.media[i].movie.track.nal_bytes != 0 { try avc_step(mut rt.host,i) } else { try video_step(mut rt.host,i) }
+        if waiting && !avc_waiting(rt.host, i) {
+            media_can_play(mut rt.host,i)
+            if !rt.host.html_api.media[i].clock.paused { queue_media(mut rt.host,i,"playing") }
+        }
+        match step {
             .Ok(false) => { media_alarm(mut rt.host, i, 1); return }
             .Err(_) => {
                 video_clear(mut rt.host, i)
+                video_collect(mut rt.host)
                 rt.host.html_api.media[i].duration = std.f64.NAN
                 rt.host.html_api.media[i].failure = 3
                 rt.host.html_api.media[i].network = 3
@@ -81,7 +88,7 @@ priv fn media_tick(mut rt: js.Runtime, i: u32) needs { jsjit.RunGenerated } {
         queue_media(mut rt.host, i, "pause")
         queue_media(mut rt.host, i, "ended")
     }
-    if rt.host.html_api.media[i].seeking {
+    if rt.host.html_api.media[i].seeking && !avc_waiting(rt.host, i) {
         rt.host.html_api.media[i].seeking = false
         queue_media(mut rt.host, i, "timeupdate")
         queue_media(mut rt.host, i, "seeked")
@@ -135,7 +142,8 @@ pub fn HTMLMediaElement_play(mut rt: js.Runtime, this: base.NodeId) -> js.Value 
         rt.host.html_api.media[i].clock.start(t)
         rt.host.html_api.media[i].notified = t
         queue_media(mut rt.host, i, "play")
-        queue_media(mut rt.host, i, if network == 1 { "playing" } else { "waiting" })
+        let ready = network == 1 && !avc_waiting(rt.host, i)
+        queue_media(mut rt.host, i, if ready { "playing" } else { "waiting" })
     }
     let p = rt.new_promise()
     let root = rt.root(p)
@@ -156,4 +164,14 @@ priv fn media_discover(mut h: Host, n: base.NodeId, changed: bool) {
     if !has_html(h.doc, n, "autoplay") && ha(h.doc, n, "preload") == "none" { return }
     h.cancel_callback(.MediaLoad, i)
     h.schedule(.MediaLoad, i, 0, false)
+}
+
+priv fn avc_waiting(h: Host, i: u32) -> bool {
+    h.html_api.media[i].movie.track.nal_bytes != 0 && !h.html_api.media[i].movie.played
+}
+
+priv fn media_can_play(mut h: Host, i: u32) {
+    queue_media(mut h,i,"loadeddata")
+    queue_media(mut h,i,"canplay")
+    queue_media(mut h,i,"canplaythrough")
 }

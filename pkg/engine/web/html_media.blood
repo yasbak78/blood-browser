@@ -18,6 +18,7 @@ pub fn HTMLMediaElement_current_src(mut rt: js.Runtime, this: base.NodeId) -> st
 }
 pub fn HTMLMediaElement_ready_state(mut rt: js.Runtime, this: base.NodeId) -> u16 {
     let i = media_ix(mut rt.host, this)
+    if avc_waiting(rt.host, i) { return 1 }
     if rt.host.html_api.media[i].duration.is_finite() { 4 } else { 0 }
 }
 pub fn HTMLMediaElement_network_state(rt: js.Runtime, this: base.NodeId) -> u16 { media_network_state(rt.host, this) }
@@ -446,9 +447,7 @@ priv fn media_ready(mut h: Host, i: u32, generation: u64, duration: f64) {
         h.view.scripts.media_events.push((i, generation, n, "loadedmetadata"))
     }
     h.html_api.media[i].candidates.clear()
-    queue_media(mut h, i, "loadeddata")
-    queue_media(mut h, i, "canplay")
-    queue_media(mut h, i, "canplaythrough")
+    if !avc_waiting(h, i) { media_can_play(mut h, i) }
     let t = h.page_now()
     let start = h.html_api.media[i].clock.position
     h.html_api.media[i].clock.seek(start, duration, t)
@@ -457,7 +456,7 @@ priv fn media_ready(mut h: Host, i: u32, generation: u64, duration: f64) {
         queue_media(mut h, i, "play")
     }
     if !h.html_api.media[i].clock.paused {
-        queue_media(mut h, i, "playing")
+        if !avc_waiting(h, i) { queue_media(mut h, i, "playing") }
         media_alarm(mut h, i, 0)
     } else if start > 0.0 && !h.html_api.media[i].movie.bytes.is_empty() {
         media_alarm(mut h, i, 0)

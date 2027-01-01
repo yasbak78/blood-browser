@@ -1,0 +1,262 @@
+/// ISO BMFF, finite unfragmented avc1 only. Fixed-depth walks, a single
+/// media extent and an exact cover of each sample table. Offset addition
+/// happens only after the length fits within the enclosing box.
+namespace video
+
+priv fn word(b: [u8], p: u64) -> u64 { std.bytes.load_u32_be(b,p).to_u64() }
+priv fn wide(b: [u8], p: u64) -> u64 { word(b,p)<<32 | word(b,p+4) }
+
+priv fn atom(b: [u8], mut p: u64, end: u64) -> Tag fails { Error } {
+    if p > end || end-p < 8 { fail Error.Malformed }
+    let len = word(b,p)
+    let header: u64 = 8
+    if len == 1 {
+        if end-p < 16 { fail Error.Malformed }
+        len = wide(b,p+8)
+        header = 16
+    } else if len == 0 { len = end-p }
+    if len < header || len > end-p { fail Error.Malformed }
+    let t = Tag { id: word(b,p+4), at: p+header, end: p+len }
+    p = t.end
+    t
+}
+
+priv fn child(b: [u8], t: Tag, name: [u8], min: u64, optional: bool = false) -> Tag fails { Error } {
+    let p = t.at
+    let out = Tag { id: 0, at: 0, end: 0 }
+    let count: u32 = 0
+    while p < t.end {
+        count += 1
+        if count > 4096 { fail Error.Unsupported }
+        let box = atom(b,mut p,t.end)?
+        if box.id != word(name,0) { continue }
+        if out.id != 0 || box.end-box.at < min { fail Error.Malformed }
+        out = box
+    }
+    if !optional && out.id == 0 { fail Error.Malformed }
+    out
+}
+
+priv fn table(b: [u8], t: Tag, stride: u64, skip: u64 = 8) -> u64 fails { Error } {
+    if t.end-t.at < skip { fail Error.Malformed }
+    if word(b,t.at) != 0 && !(t.id == word(b"ctts",0) && word(b,t.at) == 0x01000000) { fail Error.Malformed }
+    let count = word(b,t.at+skip-4)
+    if count == 0 || count > 65536 || t.end-t.at-skip != count*stride { fail Error.Malformed }
+    count
+}
+
+priv fn validate_nal(b: [u8]) fails { Error } {
+    for i in 2..b.len() {
+        if b[i-2] == 0 && b[i-1] == 0 && b[i] < 3 { fail Error.Malformed }
+    }
+}
+
+priv fn avcc(b: [u8], stbl: Tag, mut t: Track) fails { Error } {
+    let stsd = child(b,stbl,b"stsd",8)?
+    if word(b,stsd.at+4) != 1 { fail Error.Unsupported }
+    let p = stsd.at+8
+    let entry = atom(b,mut p,stsd.end)?
+    if p != stsd.end || entry.id != word(b"avc1",0) || entry.end-entry.at < 78 { fail Error.Unsupported }
+    let w = std.bytes.load_u16_be(b,entry.at+24).to_u64()
+    let h = std.bytes.load_u16_be(b,entry.at+26).to_u64()
+    if !dimensions(w,h) || (w|h)&1 != 0 { fail Error.Unsupported }
+    t.width = w.to_u32()
+    t.height = h.to_u32()
+    let c = child(b,Tag { id:0, at:entry.at+78, end:entry.end },b"avcC",7)?
+    if c.end-c.at > 65536 || b[c.at] != 1 || !(b[c.at+1] is 66 | 77 | 100) { fail Error.Unsupported }
+    t.nal_bytes = (b[c.at+4] & 3).to_u64()+1
+    if t.nal_bytes == 3 { fail Error.Malformed }
+    p = c.at+5
+    for kind in [7u8,8u8] {
+        if p >= c.end { fail Error.Malformed }
+        let count = if kind == 7 { b[p]&31 } else { b[p] }
+        if count == 0 { fail Error.Malformed }
+        p += 1
+        for _ in 0..count {
+            if c.end-p < 3 { fail Error.Malformed }
+            let size = std.bytes.load_u16_be(b,p).to_u64()
+            p += 2
+            if size == 0 || size > c.end-p || b[p]&159 != kind { fail Error.Malformed }
+            validate_nal(b[p..p+size])?
+            if kind == 7 { check_sps(b[p..p+size],w,h)? }
+            t.config.push_u32_be(1)
+            t.config.push_bytes(b[p..p+size])
+            p += size
+        }
+    }
+    // High-profile extension. Only eight-bit 4:2:0, no SPS extensions.
+    if p != c.end && (c.end-p != 4 || b[p]&3 != 1 || b[p+1]&7 != 0 || b[p+2]&7 != 0 || b[p+3] != 0) { fail Error.Unsupported }
+}
+
+priv fn chunks(b: [u8], stbl: Tag, data: Tag, mut t: Track) fails { Error } {
+    let sizes = child(b,stbl,b"stsz",12)?
+    let fixed = word(b,sizes.at+4)
+    let samples = table(b,sizes,if fixed == 0 { 4 } else { 0 },12)?
+    let small = child(b,stbl,b"stco",8,true)?
+    let large = child(b,stbl,b"co64",8,true)?
+    if (small.id == 0) == (large.id == 0) { fail Error.Malformed }
+    let offsets = if small.id == 0 { large } else { small }
+    let stride: u64 = if small.id == 0 { 8 } else { 4 }
+    let count = table(b,offsets,stride)?
+    let sc = child(b,stbl,b"stsc",8)?
+    let runs = table(b,sc,12)?
+    let prior = data.at
+    for run in 0..runs {
+        let r = sc.at+8+run*12
+        let first = word(b,r)
+        let stop = if run+1 == runs { count+1 } else { word(b,r+12) }
+        let each = word(b,r+4)
+        if first == 0 || run == 0 && first != 1 || stop <= first || stop > count+1 ||
+            each == 0 || each > samples || word(b,r+8) != 1 { fail Error.Malformed }
+        for k in first..stop {
+            let off = offsets.at+8+(k-1)*stride
+            let p = if stride == 8 { wide(b,off) } else { word(b,off) }
+            if p < prior || p >= data.end { fail Error.Malformed }
+            for _ in 0..each {
+                let index = t.samples.len()
+                if index >= samples { fail Error.Malformed }
+                let size = if fixed != 0 { fixed } else { word(b,sizes.at+12+index*4) }
+                if size <= t.nal_bytes || size > 4_194_304 || size > data.end-p { fail Error.Malformed }
+                t.samples.push(Sample { at:p, size, time:0.0, key:false })
+                p += size
+            }
+            prior = p
+        }
+    }
+    if t.samples.len() != samples { fail Error.Malformed }
+    let sync = child(b,stbl,b"stss",8,true)?
+    if sync.id == 0 { for k in 0..samples { t.samples[k].key = true } }
+    else {
+        let keys = table(b,sync,4)?
+        let last: u64 = 0
+        for k in 0..keys {
+            let number = word(b,sync.at+8+k*4)
+            if number <= last || number > samples { fail Error.Malformed }
+            t.samples[number-1].key = true
+            last = number
+        }
+    }
+    if !t.samples[0].key { fail Error.Malformed }
+}
+
+priv fn timing(b: [u8], stbl: Tag, scale: u64, duration: u64, mut t: Track) -> i64 fails { Error } {
+    let n = t.samples.len()
+    let ticks: u64 = 0
+    for name in [b"stts",b"ctts"] {
+        let comp = name[0] == 'c'
+        let tab = child(b,stbl,name,8,comp)?
+        if tab.id == 0 { continue }
+        let runs = table(b,tab,8)?
+        let v = b[tab.at]
+        if v > 1 || !comp && v != 0 { fail Error.Unsupported }
+        let j: u64 = 0
+        for k in 0..runs {
+            let p = tab.at+8+k*8
+            let count = word(b,p)
+            let value = word(b,p+4)
+            if count == 0 || count > n-j || !comp && value == 0 { fail Error.Malformed }
+            for _ in 0..count {
+                if comp {
+                    t.samples[j].pts += if v == 1 { value.to_i32().to_i64() } else { value.to_i64() }
+                } else {
+                    t.samples[j].pts = ticks.to_i64()
+                    ticks += value
+                }
+                j += 1
+            }
+        }
+        if j != n { fail Error.Malformed }
+    }
+    if scale == 0 || ticks > scale*86400 || duration != ticks { fail Error.Malformed }
+    t.duration = ticks.to_f64()/scale.to_f64()
+    let order: Vec<i64> = []
+    for s in t.samples { order.push(s.pts) }
+    order.sort()
+    for j in 0..n {
+        if order[j]-order[0] >= ticks.to_i64() || j != 0 && order[j] == order[j-1] { fail Error.Malformed }
+        // MFT emits frames in presentation order. Its input remains in decode order.
+        if t.samples[j].key && t.samples[j].pts != order[j] { fail Error.Unsupported }
+        t.samples[j].time = (order[j]-order[0]).to_f64()/scale.to_f64()
+        t.samples[j].pts = ((t.samples[j].pts-order[0]).to_f64()*1e7/scale.to_f64()).to_i64()
+    }
+    order[0]
+}
+
+// A single normal-rate edit removing the initial composition offset is
+// common with B pictures. Do not silently flatten a trimmed or spliced movie.
+priv fn edit_list(b: [u8], trak: Tag, moov: Tag, first: i64, duration: f64) fails { Error } {
+    let edits = child(b,trak,b"edts",8,true)?
+    if edits.id == 0 { return }
+    let e = child(b,edits,b"elst",20)?
+    let long = b[e.at] == 1
+    if b[e.at] > 1 || word(b,e.at+4) != 1 || e.end-e.at != (if long { 28 } else { 20 }) || word(b,e.end-4) != 65536 { fail Error.Unsupported }
+    let length = if long { wide(b,e.at+8) } else { word(b,e.at+8) }
+    let begin = if long { wide(b,e.at+16).to_i64() } else { word(b,e.at+12).to_i32().to_i64() }
+    let mvhd = child(b,moov,b"mvhd",16)?
+    if b[mvhd.at] > 1 || b[mvhd.at] == 1 && mvhd.end-mvhd.at < 24 { fail Error.Malformed }
+    let rate = word(b,mvhd.at+if b[mvhd.at] == 1 { 20 } else { 12 })
+    if rate == 0 || first != begin || (length.to_f64()-duration*rate.to_f64()).abs() > 1.0 { fail Error.Unsupported }
+}
+
+pub fn mp4(b: [u8]) -> Track fails { Error } {
+    if b.len() > 32_000_000 { fail Error.Unsupported }
+    let root = Tag { id:0, at:0, end:b.len() }
+    let moov = child(b,root,b"moov",8)?
+    let data = child(b,root,b"mdat",1)?
+    if child(b,root,b"moof",0,true)?.id != 0 { fail Error.Unsupported }
+    let p = moov.at
+    let t = Track {}
+    while p < moov.end {
+        let trak = atom(b,mut p,moov.end)?
+        if trak.id != word(b"trak",0) { continue }
+        let mdia = child(b,trak,b"mdia",8)?
+        let handler = child(b,mdia,b"hdlr",12)?
+        if word(b,handler.at+8) != word(b"vide",0) { continue }
+        if t.width != 0 { fail Error.Unsupported }
+        let mdhd = child(b,mdia,b"mdhd",20)?
+        if b[mdhd.at] > 1 || b[mdhd.at] == 1 && mdhd.end-mdhd.at < 32 { fail Error.Malformed }
+        let scale = word(b,mdhd.at+if b[mdhd.at] == 0 { 12 } else { 20 })
+        let minf = child(b,mdia,b"minf",8)?
+        let stbl = child(b,minf,b"stbl",8)?
+        avcc(b,stbl,mut t)?
+        chunks(b,stbl,data,mut t)?
+        let duration = if b[mdhd.at] == 0 { word(b,mdhd.at+16) } else { wide(b,mdhd.at+24) }
+        let first = timing(b,stbl,scale,duration,mut t)?
+        edit_list(b,trak,moov,first,t.duration)?
+    }
+    if t.width == 0 { fail Error.Unsupported }
+    move t
+}
+
+/// Prefix each random access point with its SPS and PPS. avc1 does not
+/// permit in-band parameter changes. Never forward nested Annex B units.
+pub fn annex_b(b: [u8], t: Track, i: u64) -> Vec<u8> fails { Error } {
+    if i >= t.samples.len() || !(t.nal_bytes is 1 | 2 | 4) || t.config.len() > 68000 { fail Error.Malformed }
+    let s = t.samples[i]
+    require(b,s.at,s.size)?
+    let p = s.at
+    let end = p+s.size
+    let out: Vec<u8> = []
+    if s.key { out.push_bytes(t.config) }
+    let slice = false
+    let count: u32 = 0
+    while p < end {
+        count += 1
+        if count > 1024 || end-p < t.nal_bytes { fail Error.Malformed }
+        let size: u64 = 0
+        for _ in 0..t.nal_bytes { size = size*256+b[p].to_u64(); p += 1 }
+        if size == 0 || size > end-p || out.len()+4+size > 4_300_000 { fail Error.Malformed }
+        let kind = b[p]&159
+        if !(kind is 1 | 5 | 6 | 9 | 12) { fail Error.Unsupported }
+        if kind == 1 || kind == 5 {
+            if (kind == 5) != s.key { fail Error.Malformed }
+            slice = true
+        }
+        validate_nal(b[p..p+size])?
+        out.push_u32_be(1)
+        out.push_bytes(b[p..p+size])
+        p += size
+    }
+    if !slice { fail Error.Malformed }
+    move out
+}

@@ -1,10 +1,23 @@
 namespace web
 
 /// Only advertise formats for which the page can actually advance the element.
-pub fn HTMLMediaElement_can_play_type(t: str) -> str {
+pub fn HTMLMediaElement_can_play_type(t: str) -> str needs { jsjit.RunGenerated } {
+    let avc = std.os.target() is .Windows && t.trim().lower().starts_with("video/mp4") && avc_command(0) == 1
+    playable_type(t,avc)
+}
+
+priv fn avc_codec(raw: str) -> bool {
+    let v = if raw.len() >= 2 && raw.byte(0) == '"' && raw.byte(raw.len()-1) == '"' { base.own(raw[1..raw.len()-1]) } else { base.own(raw) }
+    if v == "avc1" { return true }
+    if v.len() != 11 || !v.starts_with("avc1.") || !(v[5..7] is "42" | "4d" | "64") { return false }
+    for i in 7..11 { if !(v.byte(i) >= '0' && v.byte(i) <= '9' || v.byte(i) >= 'a' && v.byte(i) <= 'f') { return false } }
+    true
+}
+
+priv fn playable_type(t: str, avc: bool) -> str {
     let semi = t.find(";") ?? t.len()
     let kind = t[..semi].trim().lower()
-    if kind != "video/webm" && !(kind is "audio/wav" | "audio/x-wav" | "audio/wave") { return "" }
+    if !(avc && kind == "video/mp4") && kind != "video/webm" && !(kind is "audio/wav" | "audio/x-wav" | "audio/wave") { return "" }
     let answer = "maybe"
     let params = base.own(t[semi..])
     for param in params.split(";") {
@@ -12,7 +25,9 @@ pub fn HTMLMediaElement_can_play_type(t: str) -> str {
         if param[..eq].trim().lower() != "codecs" { continue }
         if eq == param.len() || answer != "maybe" { return "" }
         let v = param[eq+1..].trim()
-        if kind == "video/webm" {
+        if kind == "video/mp4" {
+            if !avc_codec(v.lower()) { return "" }
+        } else if kind == "video/webm" {
             if !(v is "vp8" | "\"vp8\"" | "vp8.0" | "\"vp8.0\"") { return "" }
         } else if !(v is "1" | "\"1\"") { return "" }
         answer = "probably"

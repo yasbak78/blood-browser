@@ -730,6 +730,7 @@ pub fn Host.reset(mut h: Host) {
     h.leaving.clear()
     h.travels.clear()
     h.clusters = Map.new()
+    for m in h.html_api.media { if m.movie.avc > 0 { h.retired_video.push(m.movie.avc) } }
     h.html_api = HtmlState {}
     h.scheduler = Scheduler { epoch: now() }
     h.cssom = Cssom.new()
