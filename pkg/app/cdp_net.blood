@@ -60,12 +60,32 @@ priv fn kind_of(d: net.Dest) -> str {
     }
 }
 
+/// Chrome's name for what is wrong with a certificate, from the sentence `tls12` wrote about it.
+priv fn cert_error(message: str) -> str {
+    if message.starts_with("The certificate is for ") { return "net::ERR_CERT_COMMON_NAME_INVALID" }
+    if message.ends_with(" has expired.") || message.ends_with("Is this computer's clock right?") || message.ends_with(": it isn't valid now.") ||
+        (message.contains(" expired on ") && !message.contains("\"")) { return "net::ERR_CERT_DATE_INVALID" }
+    if message.ends_with("can't be read.") || message.contains(" was refused: ") { return "net::ERR_CERT_INVALID" }
+    "net::ERR_CERT_AUTHORITY_INVALID"
+}
+
+test "a refused certificate is named after what is wrong with it" {
+    for (message, want) in [
+        ("The certificate is for a.test, not for b.test.", "COMMON_NAME_INVALID")
+        ("The certificate of a.test expired on 2015-04-12.", "DATE_INVALID")
+        ("An issuer of a.test has expired.", "DATE_INVALID")
+        ("The server's certificate can't be read.", "INVALID")
+        ("The certificate of a.test is self-signed: nobody vouches for it.", "AUTHORITY_INVALID")
+        ("The certificate of a.test was issued by \"It expired on Monday\", which isn't a trusted authority.", "AUTHORITY_INVALID")
+    ] { assert cert_error(message) == "net::ERR_CERT_$want" }
+}
+
 /// Chrome's name for what went wrong.
 priv fn net_error(k: net.ErrorKind, message: str) -> str {
     if k is .Protocol && message == "Service worker failed to respond" { return "net::ERR_FAILED" }
     match k {
         .BadUrl => "net::ERR_INVALID_URL", .Dns => "net::ERR_NAME_NOT_RESOLVED", .Connect => "net::ERR_CONNECTION_REFUSED"
-        .Tls => "net::ERR_SSL_PROTOCOL_ERROR", .Certificate => "net::ERR_CERT_AUTHORITY_INVALID", .Proxy => "net::ERR_PROXY_CONNECTION_FAILED", .ProxyAuth => "net::ERR_PROXY_AUTH_REQUESTED"
+        .Tls => "net::ERR_SSL_PROTOCOL_ERROR", .Certificate => cert_error(message), .Proxy => "net::ERR_PROXY_CONNECTION_FAILED", .ProxyAuth => "net::ERR_PROXY_AUTH_REQUESTED"
         .Protocol => "net::ERR_EMPTY_RESPONSE", .Timeout => "net::ERR_TIMED_OUT", .TooLarge => "net::ERR_INSUFFICIENT_RESOURCES"
         .TooManyRedirects => "net::ERR_TOO_MANY_REDIRECTS", .Blocked => if message.contains("port") { "net::ERR_UNSAFE_PORT" } else { "net::ERR_BLOCKED_BY_CLIENT" }, .Cors => "net::ERR_FAILED"
         .Aborted => if message.starts_with("net::") { base.own(message) } else { "net::ERR_ABORTED" }
