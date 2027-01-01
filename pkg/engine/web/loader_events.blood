@@ -213,7 +213,7 @@ priv fn on_data(mut h: Host, bytes: [u8]) {
     if h.view.sniffing || h.view.shape is .Pdf {
         if !pdf_fits(h.view.body.len(), bytes.len()) {
             h.view.barred = true
-            fail_document(mut h, .Unsupported, "PDF exceeds 100 MiB")
+            fail_document(mut h, .Unsupported, "PDF exceeds 64 MiB")
             return
         }
         h.view.body.push_bytes(bytes)

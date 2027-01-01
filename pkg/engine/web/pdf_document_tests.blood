@@ -38,9 +38,22 @@ test "PDF: route by response type and respect attachment and explicit text" {
     assert text.view.shape is .Text && !text.view.opaque_origin
 }
 
-test "PDF: damaged, truncated and oversized input never reaches the viewer" {
-    assert pdf_fits(104857599, 1) && !pdf_fits(104857600, 1) && !pdf_fits(0, 104857601)
-    for body in ["<script>alert(1)</script>%%EOF", "%PDF-1.7\ntruncated", ""] {
+test "PDF: accept repairable bytes on Done and reject a late signature" {
+    assert pdf_complete("prefix%PDF-1.7") && pdf_complete("%PDF-1.7\nno marker") && !pdf_complete("invalid")
+    let padded = std.bytes.Bytes.new()
+    for _i in 0..1019 { padded.push_byte(' ') }
+    padded.push_str("%PDF-1.6\n%%EOF")
+    for _i in 0..2048 { padded.push_byte('x') }
+    assert pdf_complete(padded)
+    let outside = std.bytes.Bytes.new()
+    for _i in 0..1024 { outside.push_byte(' ') }
+    outside.push_str("%PDF-1.6")
+    assert !pdf_complete(outside)
+}
+
+test "PDF: wrong signature, interrupted transfer and size limit" {
+    assert pdf_fits(67108863, 1) && !pdf_fits(67108864, 1) && !pdf_fits(0, 67108865)
+    for body in ["<script>alert(1)</script>%%EOF", ""] {
         let h = Host.offline()?
         defer h.close()
         let id = pdf_test_start(mut h, "application/pdf")

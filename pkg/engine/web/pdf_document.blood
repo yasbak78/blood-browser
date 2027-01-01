@@ -1,6 +1,6 @@
 namespace web
 
-const PDF_LIMIT: u64 = 104_857_600
+const PDF_LIMIT: u64 = 67_108_864
 
 priv fn pdf_fits(used: u64, incoming: u64) -> bool {
     used <= PDF_LIMIT && incoming <= PDF_LIMIT - used
@@ -32,10 +32,11 @@ priv fn pdf_policy(mut h: Host) {
 }
 
 priv fn pdf_complete(bytes: [u8]) -> bool {
-    if !pdf_fits(0, bytes.len()) || !starts(bytes, b"%PDF-") { return false }
-    let start = bytes.len().saturating_sub(1024)
-    for i in start..bytes.len() {
-        if bytes[i] == '%' && starts(bytes[i..], b"%%EOF") { return true }
+    // Only Done reaches this check. A transport failure never hands partial data to PDF.js.
+    if !pdf_fits(0, bytes.len()) { return false }
+    let end = std.num.min(bytes.len(), 1024)
+    for i in 0..end {
+        if bytes[i] == '%' && starts(bytes[i..end], b"%PDF-") { return true }
     }
     false
 }
@@ -43,7 +44,7 @@ priv fn pdf_complete(bytes: [u8]) -> bool {
 priv fn pdf_document(mut h: Host, move body: std.bytes.Bytes) {
     if h.view.retired { return }
     if !pdf_complete(body) {
-        fail_document(mut h, .Unsupported, "Invalid or incomplete PDF")
+        fail_document(mut h, .Unsupported, "Missing PDF header")
         return
     }
     h.view.self_made = true
