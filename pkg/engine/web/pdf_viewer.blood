@@ -1,8 +1,8 @@
 namespace web
 
-// Only the viewer receives these two arguments. No PDF URL, bytes or text are interpolated into script.
+// Only the viewer receives these arguments. No PDF URL, bytes or text are interpolated into script.
 priv fn pdf_viewer() -> str {
-    r#"(function(data, asset) {
+    r#"(function(data, asset, memoryLimit) {
 'use strict'
 const {getDocument, TextLayer, AnnotationMode} = globalThis.pdfjsLib
 const file = location.pathname.split('/').pop() || 'Document.pdf'
@@ -34,9 +34,15 @@ class BundledData {
     return bytes
   }
 }
+// The worker imports each JS fallback once, on first use. Asset names are checked by the host.
+globalThis.pdfjsWorker.loadDecoder = async name => ({default:await asset('wasm/'+name)})
+// Budget three full RGBA buffers for decoding and resizing, leaving a quarter of the
+// page limit for the document and viewer. At 768 MiB this allows 50,331,648 pixels.
+const maxImageSize = Math.floor(memoryLimit/16)
 const task = getDocument({data, BinaryDataFactory:BundledData, useWorkerFetch:false,
   useSystemFonts:false, useWasm:false, isEvalSupported:false, enableXfa:false,
-  isOffscreenCanvasSupported:false, maxImageSize:32000000, verbosity:0})
+  isOffscreenCanvasSupported:typeof OffscreenCanvas==="function", isImageDecoderSupported:false,
+  canvasMaxAreaInBytes:MAX_PIXELS*4, maxImageSize, verbosity:0})
 data = null
 function drop(i) {
   const item = live.get(i)
@@ -138,7 +144,7 @@ async function draw(i,item) {
   canvas.setAttribute('aria-hidden','true')
   item.box.append(canvas)
   item.job=page.render({canvasContext:canvas.getContext('2d'),viewport:view,
-    transform:[canvas.width/view.width,0,0,canvas.height/view.height,0,0],annotationMode:AnnotationMode.DISABLE})
+    transform:[canvas.width/view.width,0,0,canvas.height/view.height,0,0],annotationMode:AnnotationMode.ENABLE})
   await item.job.promise
   if (!current()) return
   item.job=null

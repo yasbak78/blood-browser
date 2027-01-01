@@ -15,16 +15,31 @@ const exe = resolve(process.argv[2])
 const hits = []
 let referrer
 let wrapper
+const decoders = ['jbig2','openjpeg'].map(name=>'/wasm/'+name+'_nowasm_fallback.js')
 if (script) {
   const body = readFileSync(new URL('../../pkg/engine/web/pdf_viewer.blood',import.meta.url),'utf8')
   const main = body.split('r#"')[1].split('"#')[0]
   wrapper = ['pdf','pdf.worker'].map(n=>asset('build/'+n+'.min.mjs')).join('\n') +
+    `\nfunction load(name) {
+      if (!name.startsWith('wasm/')) return null
+      return new Promise((resolve,reject)=>{
+        const s=document.createElement('script')
+        s.src='/'+name
+        s.onload=()=>resolve(s.decoder)
+        s.onerror=reject
+        document.head.append(s)
+      })
+    }` +
     '\nfetch("/bytes/"+location.pathname.slice(1)).then(r=>r.arrayBuffer()).then(b=>(' + main +
-    ')(new Uint8Array(b),()=>null)).catch(e=>document.title=String(e))'
+    ')(new Uint8Array(b),load,805306368)).catch(e=>document.title=String(e))'
 }
 function serve(q,r) {
   const name = q.url
   hits.push(name)
+  if (script && decoders.includes(name)) {
+    const src=asset(name.slice(1)).toString().replace('"use strict";','"use strict";document.currentScript.decoder=')
+    return r.writeHead(200,{'content-type':'text/javascript'}).end(src)
+  }
   if (name === '/viewer.js' && script) return r.writeHead(200,{'content-type':'text/javascript'}).end(wrapper)
   if (name === '/redirect') return r.writeHead(302,{location:'/sample.pdf'}).end()
   const html = text=>r.writeHead(200,{'content-type':'text/html'}).end('<!doctype html><body style="margin:0">'+text)
@@ -105,7 +120,7 @@ try {
   session=(await send('Target.attachToTarget',{targetId,flatten:true})).sessionId
   await send('Page.enable')
   await send('Runtime.enable')
-  for(const path of ['/embed','/iframe','/sample.pdf','/blank.pdf','/text.pdf','/image.pdf','/twenty.pdf#page=20&zoom=100','/two']) {
+  for(const path of ['/embed','/iframe','/sample.pdf','/blank.pdf','/text.pdf','/image.pdf','/appearances.pdf','/jpx.pdf','/jbig2.pdf','/scan.pdf#zoom=100','/twenty.pdf#page=20&zoom=100','/two']) {
     if (path==='/two'&&!script) {
       await go('/away')
       await send('Blood.allowLocalAddress',{origin:base,host:'127.0.0.1',port:servers[1].address().port})
@@ -124,7 +139,20 @@ try {
       assert.match(await ev('getSelection().selectAllChildren(document.body);getSelection().toString()'),/Reading PDF/)
       assert(c.black>0)
     } else if(path==='/image.pdf') assert(c.red>50&&c.blue>50)
-    else if(path.startsWith('/twenty')) {
+    else if(path==='/appearances.pdf') {
+      assert(c.red>100 && c.blue>100)
+      assert.equal(await ev('document.querySelectorAll("form,input,textarea,select,button").length'),0)
+      assert(!hits.some(n=>decoders.includes(n)))
+    } else if(path==='/jpx.pdf') {
+      assert(c.red>500)
+      assert.deepEqual(hits.filter(n=>decoders.includes(n)),script?[decoders[1]]:[])
+    } else if(path==='/jbig2.pdf') {
+      assert(c.black>500)
+      assert.deepEqual(hits.filter(n=>decoders.includes(n)),script?[decoders[1],decoders[0]]:[])
+    } else if(path.startsWith('/scan.pdf')) {
+      assert(c.black>350 && c.black<700)
+      assert(await ev('Array.from(document.querySelectorAll("canvas")).every(c=>c.width*c.height<=8000000)'))
+    } else if(path.startsWith('/twenty')) {
       assert(c.blue>500)
       assert(await ev(`!!document.querySelector('[data-page="20"] canvas')`))
       await ev('window.scrollTo(0,0)')

@@ -18,7 +18,8 @@ async function trial(count) {
       requested.push(i)
       return {
         getViewport:({scale})=>({width:500*scale,height:400*scale}),
-        render(){
+        render({annotationMode}){
+          assert.equal(annotationMode,1)
           const c = created.at(-1)
           canvases.set(i,c)
           return {promise:new Promise(()=>{}),cancel(){ cancelled.push(i) }}
@@ -37,11 +38,15 @@ async function trial(count) {
     innerWidth:1280,innerHeight:720,scrollY:0,scrollX:0,devicePixelRatio:2,
     scrollTo(x,y){ctx.scrollY=y}, addEventListener(name,fn){events[name]=fn},
     requestAnimationFrame(fn){fn()},
-    pdfjsLib:{AnnotationMode:{DISABLE:0},getDocument(){
+    pdfjsWorker:{},
+    pdfjsLib:{AnnotationMode:{DISABLE:0,ENABLE:1},getDocument(options){
+      assert(options.maxImageSize>=4960*7016)
+      assert.equal(options.useWasm,false)
+      assert.equal(options.isEvalSupported,false)
       return {promise:Promise.resolve(pdf),destroy(){destroyed=true}}
     }}
   }
-  runInNewContext(src,ctx)(new Uint8Array(),()=>null)
+  runInNewContext(src,ctx)(new Uint8Array(),()=>null,768*1024*1024)
   await turn()
   if (count>5000) {
     assert.equal(destroyed,true)

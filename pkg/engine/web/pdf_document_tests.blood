@@ -138,5 +138,8 @@ test "PDF: bundled resources inflate from individual exact names only" {
     assert pdf_unpack("build/pdf.worker.min.mjs").len() > 1200000
     assert !pdf_unpack("standard_fonts/LiberationSans-Regular.ttf").is_empty()
     assert !pdf_unpack("cmaps/78-H.bcmap").is_empty()
+    assert pdf_unpack("wasm/jbig2_nowasm_fallback.js").len() > 130000
+    assert pdf_unpack("wasm/openjpeg_nowasm_fallback.js").len() > 330000
+    assert pdf_unpack("wasm/quickjs-eval.js").is_empty()
     assert pdf_unpack("cmaps/../LICENSE").is_empty()
 }

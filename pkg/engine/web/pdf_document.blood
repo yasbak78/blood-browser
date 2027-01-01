@@ -75,6 +75,14 @@ pub fn pdf_asset(mut rt: js.Runtime, _id: u32, at: u32, argc: u32) -> bool needs
     let v = rt.arg(js.Args { base: at, argc }, 0)
     if !v.is_string() { return true }
     let name = rt.to_utf8(v)
+    if name is "wasm/jbig2_nowasm_fallback.js" | "wasm/openjpeg_nowasm_fallback.js" {
+        // Compile only these bundled function expressions. No document input becomes source.
+        let src = std.text.from_utf8(pdf_unpack(name)) ?? ""
+        if !src.is_empty() {
+            rt.ret = rt.eval_script(src, name) catch { js.Throw { v: error } => return rt.threw(error) }
+        }
+        return true
+    }
     if !name.starts_with("standard_fonts/") && !name.starts_with("cmaps/") { return true }
     let bytes = pdf_unpack(name)
     if !bytes.is_empty() {
@@ -98,5 +106,6 @@ priv fn pdf_start(mut rt: js.Runtime, move bytes: Vec<u8>) needs { jsjit.RunGene
     let saved = rt.root(asset)
     defer { rt.unroot(saved) }
     let data = rt.bytes_object(move bytes, true)?
-    let _ = rt.call(main, js.UNDEFINED, [data, asset])?
+    let limit = js.Value.num(rt.host.o.memory_limit.to_f64())
+    let _ = rt.call(main, js.UNDEFINED, [data, asset, limit])?
 }
