@@ -1,46 +1,40 @@
-/// Which media types a page is told it can use. Nothing is decoded here: an element stays where it is before its first
-/// data arrives, and its poster shows. Pages ask this question to choose between a player and a message that the browser
-/// is too old, so the answers are the ones that lead them to the player.
 namespace web
 
-pub fn HTMLMediaElement_can_play_type(t: str) -> str {
-    let semi = t.find(";") ?? t.len()
-    let kind = t[..semi].trim().lower()
-    let bare = match kind {
-        "video/mp4" | "video/x-m4v" | "video/3gpp" | "audio/mp4" | "audio/x-m4a" | "video/webm" | "audio/webm" | "video/x-matroska" |
-        "video/ogg" | "audio/ogg" | "application/ogg" | "audio/wav" | "audio/x-wav" | "application/x-mpegurl" | "application/vnd.apple.mpegurl" => "maybe"
-        "audio/mpeg" | "audio/mp3" | "audio/aac" | "audio/flac" => "probably"
-        _ => return ""
-    }
-    let list = media_codecs(t[semi..])
-    if list.is_empty() { return bare }
-    let answer = "probably"
-    for item in list.split(",") {
-        let c = item.trim().lower()
-        let family = c[..c.find(".") ?? c.len()]
-        let good = match kind {
-            "video/mp4" | "video/x-m4v" | "video/3gpp" | "audio/mp4" | "audio/x-m4a" => family is "avc1" | "avc3" | "mp4a" | "av01" | "vp09" | "flac" | "opus" | "mp3"
-            "video/webm" | "audio/webm" | "video/x-matroska" => family is "vp8" | "vp9" | "vp09" | "av01" | "vorbis" | "opus"
-            "video/ogg" | "audio/ogg" | "application/ogg" => family is "vorbis" | "opus" | "flac"
-            "audio/mpeg" | "audio/mp3" => family is "mp3" | "mp4a"
-            "audio/wav" | "audio/x-wav" => family == "1"
-            _ => false
-        }
-        if !good { return "" }
-        // A family without its profile leaves the question open.
-        if c == family && family is "avc1" | "avc3" | "mp4a" | "av01" | "vp09" { answer = "maybe" }
-    }
-    answer
+/// Only advertise formats for which the page can actually advance the element.
+pub fn HTMLMediaElement_can_play_type(t: str) -> str needs { jsjit.RunGenerated } {
+    let avc = std.os.target() is .Windows && t.trim().lower().starts_with("video/mp4") && avc_command(0) == 1
+    playable_type(t,avc)
 }
 
-/// The value of `codecs` among a type's parameters.
-priv fn media_codecs(params: str) -> str {
-    let at = params.lower().find("codecs=") ?? params.len()
-    if at >= params.len() { return "" }
-    let v = params[at + 7..].trim()
-    if v.starts_with("\"") {
-        let rest = v[1..]
-        return base.own(rest[..rest.find("\"") ?? rest.len()].trim())
+priv fn avc_codec(raw: str) -> bool {
+    let v = if raw.len() >= 2 && raw.byte(0) == '"' && raw.byte(raw.len()-1) == '"' { base.own(raw[1..raw.len()-1]) } else { base.own(raw) }
+    if v == "avc1" { return true }
+    if v.len() != 11 || !v.starts_with("avc1.") || !(v[5..7] is "42" | "4d" | "64") { return false }
+    for i in 7..11 { if !(v.byte(i) >= '0' && v.byte(i) <= '9' || v.byte(i) >= 'a' && v.byte(i) <= 'f') { return false } }
+    // Low two constraint bits are reserved. Limit claims to recognized
+    // AVC levels through 5.2, including the 1b representation.
+    if !(v[8..9] is "0" | "4" | "8" | "c") { return false }
+    v[9..11] is "09" | "0a" | "0b" | "0c" | "0d" | "14" | "15" | "16" | "1e" | "1f" | "20" |
+        "28" | "29" | "2a" | "32" | "33" | "34"
+}
+
+priv fn playable_type(t: str, avc: bool) -> str {
+    let semi = t.find(";") ?? t.len()
+    let kind = t[..semi].trim().lower()
+    if !(avc && kind == "video/mp4") && kind != "video/webm" && !(kind is "audio/wav" | "audio/x-wav" | "audio/wave") { return "" }
+    let answer = "maybe"
+    let params = base.own(t[semi..])
+    for param in params.split(";") {
+        let eq = param.find("=") ?? param.len()
+        if param[..eq].trim().lower() != "codecs" { continue }
+        if eq == param.len() || answer != "maybe" { return "" }
+        let v = param[eq+1..].trim()
+        if kind == "video/mp4" {
+            if !avc_codec(v.lower()) { return "" }
+        } else if kind == "video/webm" {
+            if !(v is "vp8" | "\"vp8\"" | "vp8.0" | "\"vp8.0\"") { return "" }
+        } else if !(v is "1" | "\"1\"") { return "" }
+        answer = "probably"
     }
-    base.own(v[..v.find(";") ?? v.len()].trim())
+    answer
 }

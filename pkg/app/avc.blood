@@ -1,0 +1,19 @@
+namespace app
+
+// Only the application root wires this service. Engine tests and non-Windows
+// pages fail closed, without giving the engine permission to call native code.
+pub shareable extern service AvcNative {
+    @target(os: "windows")
+    fn avc(op: i32, id: i32, w: u32, h: u32, pts: i64, data: [u8], mut pixels: [u8]) -> i32 = "blood_windows_avc";
+}
+
+pub shareable service AvcPlatform {
+    fn avc(op: i32, id: i32, w: u32, h: u32, pts: i64, data: [u8], mut pixels: [u8]) -> i32
+}
+
+pub layer AvcPlatform.Live: AvcPlatform needs { AvcNative } {
+    fn avc(op: i32, id: i32, w: u32, h: u32, pts: i64, data: [u8], mut pixels: [u8]) -> i32 {
+        if !(std.os.target() is .Windows) { return -1 }
+        AvcNative.avc(op, id, w, h, pts, data, mut pixels)
+    }
+}

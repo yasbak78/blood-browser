@@ -1,0 +1,62 @@
+/// Matrix codes follow H.273. Levels are unspecified, limited, full (0,1,2).
+/// An explicit stream field takes precedence over a container default.
+namespace video
+
+@derive(Copy, Eq)
+pub struct Colour { pub matrix: u64 = 0, pub levels: u64 = 0 }
+
+pub fn Colour.mode(c: Colour, height: u32) -> u32 {
+    let hd = match c.matrix { 1 => true, 5 | 6 => false, _ => height >= 720 }
+    (if hd { 1u32 } else { 0u32 }) | (if c.levels == 2 { 2u32 } else { 0u32 })
+}
+
+priv fn mp4_colour(b: [u8]) -> Colour fails { Error } {
+    if b.len() < 4 { fail Error.Malformed }
+    let nclx = b[..4] == b"nclx"
+    if !nclx && b[..4] != b"nclc" { return Colour {} }
+    if b.len() < 10 || nclx && b.len() < 11 { fail Error.Malformed }
+    let levels: u64 = if !nclx { 0 } else if b[10]&128 != 0 { 2 } else { 1 }
+    Colour { matrix:std.bytes.load_u16_be(b,8).to_u64(), levels }
+}
+
+priv fn webm_colour(b: [u8]) -> Colour fails { Error } {
+    let p: u64 = 0
+    let c = Colour {}
+    let matrix = false
+    let range = false
+    while p < b.len() {
+        let t = tag(b,mut p,b.len())?
+        if t.id == 0x55b1 {
+            if matrix { fail Error.Malformed }
+            matrix = true
+            c.matrix = integer(b,t)?
+        } else if t.id == 0x55b9 {
+            if range { fail Error.Malformed }
+            range = true
+            c.levels = integer(b,t)?
+            if c.levels > 3 { fail Error.Malformed }
+        }
+    }
+    c
+}
+
+@derive(Copy)
+priv struct Conversion { y:i32, offset:i32, rv:i32, gu:i32, gv:i32, bu:i32 }
+
+/// Fixed-point coefficients with 14 fractional bits. See win_video.c.
+priv fn conversion(mode: u32) -> Conversion {
+    match mode {
+        1 => Conversion { y:19077, offset:16, rv:29372, gu:3494, gv:8731, bu:34610 }
+        2 => Conversion { y:16384, offset:0, rv:22970, gu:5638, gv:11700, bu:29032 }
+        3 => Conversion { y:16384, offset:0, rv:25802, gu:3069, gv:7670, bu:30402 }
+        _ => Conversion { y:19077, offset:16, rv:26149, gu:6419, gv:13320, bu:33050 }
+    }
+}
+
+@inline(always)
+priv fn rgb(c: Conversion, y: u8, cb: u8, cr: u8) -> (u8,u8,u8) {
+    let l = c.y*(y.to_i32()-c.offset)+8192
+    let u = cb.to_i32()-128
+    let v = cr.to_i32()-128
+    (vp8_clip((l+c.rv*v)>>14),vp8_clip((l-c.gu*u-c.gv*v)>>14),vp8_clip((l+c.bu*u)>>14))
+}

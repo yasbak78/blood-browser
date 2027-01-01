@@ -316,6 +316,13 @@ priv fn run_callback(mut rt: js.Runtime, kind: Callback, handle: u32, stamp_ms: 
         .FrameMessage => receive_frame_message(mut rt, handle)?
         .HtmlToggle => deliver_toggle(mut rt, handle)
         .FullscreenLeft => { let root = rt.host.doc.root; screen_event(mut rt, root, false, "fullscreenchange") }
+        .MediaTick => media_tick(mut rt, handle)
+        .MediaLoad => {
+            if handle < rt.host.html_api.media.len() && rt.host.html_api.media[handle].network == 0 {
+                let node = rt.host.html_api.media[handle].node
+                media_request(mut rt.host, node)
+            }
+        }
         .Breach => csp_event(mut rt, handle)
     }
 }

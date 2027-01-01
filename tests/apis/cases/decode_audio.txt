@@ -1,0 +1,6 @@
+// Synthetic PCM16, mono at 8 kHz, followed by an invalid input.
+await (async()=>{const c=new OfflineAudioContext(1,4,8000),w=new Uint8Array([82,73,70,70,44,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,1,0,1,0,64,31,0,0,128,62,0,0,2,0,16,0,100,97,116,97,8,0,0,0,0,128,0,192,0,0,0,64]);const p=c.decodeAudioData(w.buffer),n=w.byteLength,b=await p;return [p instanceof Promise,n,b instanceof AudioBuffer,b.sampleRate,b.numberOfChannels,b.length,Array.from(b.getChannelData(0),v=>Math.round(v*1000))]})()
+await (async()=>{const c=new OfflineAudioContext(1,4,8000),a=new ArrayBuffer(7),p=c.decodeAudioData(a);try {await p;return "resolved"} catch(e){return [a.byteLength,p instanceof Promise,e instanceof DOMException,e.name]}})()
+await (async()=>{const c=new OfflineAudioContext(1,4,8000),a=new ArrayBuffer(7);a.transfer();try{await c.decodeAudioData(a)}catch(e){return [e instanceof DOMException,e.name]}})()
+await (async()=>{const c=new OfflineAudioContext(1,4,8000),a=new Uint8Array(8);try {const p=c.decodeAudioData(a);return await p.catch(e=>[e.name,a.byteLength])}catch(e){return "sync "+e.name}})()
+await (async()=>{const c=new OfflineAudioContext(1,4,8000),events=[];const p=c.decodeAudioData(new ArrayBuffer(12),()=>events.push('ok'),e=>events.push(e.name));queueMicrotask(()=>events.push("microtask"));try {await p}catch(e){events.push("catch")}return events})()

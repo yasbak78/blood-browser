@@ -1,0 +1,46 @@
+namespace web
+
+test "media clock follows page time, pause, seek, rate, hidden time and loop" {
+    let c = MediaClock {}
+    c.start(1_000_000_000)
+    assert !c.advance(1_250_000_000, 2.0, false, false)
+    assert c.position == 0.25
+    c.rate = 2.0
+    assert !c.advance(1_500_000_000, 2.0, false, false)
+    assert c.position == 0.75
+    c.paused = true
+    assert !c.advance(8_000_000_000, 2.0, false, false)
+    assert c.position == 0.75
+    c.seek(1.75, 2.0, 8_000_000_000)
+    c.start(8_000_000_000)
+    assert !c.advance(8_250_000_000, 2.0, true, false)
+    assert c.position == 0.25
+    assert !c.advance(9_000_000_000, 2.0, false, true)
+    assert !c.advance(99_000_000_000, 2.0, false, false)
+    assert c.position == 0.25
+    assert c.advance(100_000_000_000, 2.0, false, false)
+    assert c.paused && c.ended && c.position == 2.0
+    c.seek(-1.0, 2.0, 100_000_000_000)
+    assert c.position == 0.0 && !c.ended
+}
+
+test "PCM16 RIFF rejects truncation, oversize and duplicate data and tolerates seeded mutations" {
+    let b = wav_header(1, 1, 8000, 16000, 2, 16)
+    for i in 0..b.len() { assert pcm_wav_metadata(b[..i]).is_none() }
+    let huge = b.clone()
+    for i in 40..44 { huge[i] = 255 }
+    assert pcm_wav_metadata(huge).is_none()
+    let duplicate = b.clone()
+    wav_chunk(mut duplicate, b"data", 2)
+    duplicate[4] += 10
+    assert pcm_wav_metadata(duplicate).is_none()
+    let seed: u32 = 0x31415926
+    for _i in 0..512 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223)
+        let trial = b.clone()
+        trial[seed.to_u64() % b.len()] = (seed >> 24).to_u8()
+        if pcm_wav_metadata(trial) is .Some(meta) {
+            assert meta.data_offset + meta.frames.to_u64() * meta.channels.to_u64() * 2 <= trial.len()
+        }
+    }
+}

@@ -228,12 +228,12 @@ test "HTML: SVG animated class and viewBox plus path geometry" {
     }
 }
 
-test "HTML: media playback is unavailable" {
+test "HTML: unsupported media cannot play" {
     provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     html_fixture(mut rt, "<video id=vid></video>")
-    check_html(mut rt, "var audio=new Audio('missing.mp3'); audio.canPlayType('audio/mpeg')==='probably' && audio.paused && vid.readyState===0 && isNaN(vid.duration)")?
+    check_html(mut rt, "var audio=new Audio(); audio.canPlayType('audio/mpeg')==='' && audio.paused && vid.readyState===0 && isNaN(vid.duration)")?
     check_html(mut rt, "audio.volume=0.25; audio.muted=true; audio.volume===0.25 && audio.muted && !audio.defaultMuted && vid.buffered.length===0")?
     check_html(mut rt, "var unsupported=false; audio.play().catch(function(e){unsupported=e.name==='NotSupportedError'}); true")?
     rt.run_jobs()?

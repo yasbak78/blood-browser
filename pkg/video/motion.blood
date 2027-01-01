@@ -1,0 +1,188 @@
+/// RFC 6386 sections 16–18. Motion vectors here use eighth-pixel units.
+namespace video
+
+@derive(Copy, Eq)
+priv struct MV { x: i32 = 0, y: i32 = 0 }
+@derive(Copy)
+priv struct Motion { reference: u32 = 0, mode: u32 = 0, blocks: [MV;16] = [MV {};16] }
+
+priv const MV_UPDATE: [u32;38] = [
+    237,246,253,253,254,254,254,254,254,254,254,254,254,254,250,250,252,254,254,
+    231,243,245,253,254,254,254,254,254,254,254,254,254,254,251,251,254,254,254
+]
+priv const MV_MODE: [u32;24] = [
+    7,1,1,143, 14,18,14,107, 135,64,57,68, 60,56,128,65, 159,134,128,34, 234,188,128,28
+]
+priv const SUB_MODE: [u32;15] = [147,136,18, 106,145,1, 179,121,1, 223,1,34, 208,1,1]
+priv const SIX: [i32;48] = [
+    0,0,128,0,0,0, 0,-6,123,12,-1,0, 2,-11,108,36,-8,1, 0,-9,93,50,-6,0,
+    3,-16,77,77,-16,3, 0,-6,50,93,-9,0, 1,-8,36,108,-11,2, 0,-1,12,123,-6,0
+]
+
+@derive(Copy)
+priv struct Entropy {
+    token: [u8;1056] = VP8_DEFAULT_TOKEN_PROB
+    y: [u32;4] = [112,86,140,37]
+    uv: [u32;3] = [162,101,204]
+    mv: [u32;38] = [
+        162,128,225,146,172,147,214,39,156,128,129,132,75,145,178,206,239,254,254,
+        164,128,204,170,119,235,140,230,228,128,130,130,74,148,180,203,236,254,254
+    ]
+}
+
+priv fn component(b: [u8], mut f: Vp8Fast, p: [u32], k: u32) -> i32 {
+    let a: u32 = 0
+    if vp8_fast_read(b,mut f,p[k]) != 0 {
+        for i in 0..3u32 { a |= vp8_fast_read(b,mut f,p[k+9+i]) << i }
+        for j in 0..6u32 {
+            let i = 9-j
+            a |= vp8_fast_read(b,mut f,p[k+9+i]) << i
+        }
+        if a < 16 || vp8_fast_read(b,mut f,p[k+12]) != 0 { a |= 8 }
+    } else {
+        let hi = vp8_fast_read(b,mut f,p[k+2])
+        let mid = vp8_fast_read(b,mut f,p[k+3+hi*3])
+        let low = vp8_fast_read(b,mut f,p[k+4+hi*3+mid])
+        a = hi*4+mid*2+low
+    }
+    if a != 0 && vp8_fast_read(b,mut f,p[k+1]) != 0 { -2*a.to_i32() } else { 2*a.to_i32() }
+}
+
+priv fn new_mv(b: [u8], mut f: Vp8Fast, p: [u32], best: MV) -> MV {
+    let y = best.y + component(b,mut f,p,0)
+    let x = best.x + component(b,mut f,p,19)
+    MV { x, y }
+}
+
+priv fn split_vectors(b: [u8], mut f: Vp8Fast, prob: [u32], best: MV, left: Motion, above: Motion) -> [MV;16] {
+    let w: u32 = 1
+    let h: u32 = 1
+    if vp8_fast_read(b,mut f,110) != 0 {
+        w = 2; h = 2
+        if vp8_fast_read(b,mut f,111) != 0 {
+            if vp8_fast_read(b,mut f,150) == 0 { w = 4 } else { h = 4 }
+        }
+    }
+    let blocks = [MV {};16]
+    for row in 0..4u32/h {
+        for col in 0..4u32/w {
+            let i = row*h*4 + col*w
+            let l = if col == 0 { left.blocks[i+3] } else { blocks[i-1] }
+            let a = if row == 0 { above.blocks[i+12] } else { blocks[i-4] }
+            let zero = MV {}
+            let k: u32 = if l == a { if l == zero { 12 } else { 9 } } else if a == zero { 6 } else if l == zero { 3 } else { 0 }
+            let v = if vp8_fast_read(b,mut f,SUB_MODE[k]) == 0 { l }
+                else if vp8_fast_read(b,mut f,SUB_MODE[k+1]) == 0 { a }
+                else if vp8_fast_read(b,mut f,SUB_MODE[k+2]) == 0 { zero }
+                else { new_mv(b,mut f,prob,best) }
+            for y in 0..h { for x in 0..w { blocks[i+y*4+x] = v } }
+        }
+    }
+    blocks
+}
+
+priv fn motion(b: [u8], mut f: Vp8Fast, header: Inter, reference: u32, x: u32, y: u32,
+    width: u32, height: u32, above: Motion, left: Motion, diagonal: Motion) -> Motion {
+    let weights: [u32;4] = [0;4]
+    let near = [MV {};4]
+    let k: u32 = 0
+    let split: u32 = 0
+    let neighbors = [above,left,diagonal]
+    for i in 0..3u32 {
+        let mb = neighbors[i]
+        if mb.reference == 0 { continue }
+        let weight: u32 = if i == 2 { 1 } else { 2 }
+        if mb.mode == 3 { split += weight }
+        let v = mb.blocks[15]
+        if v == near[0] { weights[0] += weight; continue }
+        if header.bias[mb.reference] != header.bias[reference] { v.x = -v.x; v.y = -v.y }
+        if near[k] != v { k += 1; near[k] = v }
+        weights[k] += weight
+    }
+    if k == 3 && near[3] == near[1] { weights[1] += 1 }
+    weights[3] = split
+    if weights[2] > weights[1] {
+        let a = weights[1]; weights[1] = weights[2]; weights[2] = a
+        let v = near[1]; near[1] = near[2]; near[2] = v
+    }
+    let mode: u32 = 0
+    while mode < 4 && vp8_fast_read(b,mut f,MV_MODE[4*weights[mode]+mode]) != 0 { mode += 1 }
+    if mode == 0 { return Motion { reference, mode: 1 } }
+    let idx: u32 = if mode < 3 { mode } else if weights[1] >= weights[0] { 1 } else { 0 }
+    let best = near[idx]
+    best.x = std.num.max(-128*x.to_i32()-128,std.num.min(best.x,128*(width-x).to_i32()))
+    best.y = std.num.max(-128*y.to_i32()-128,std.num.min(best.y,128*(height-y).to_i32()))
+    if mode == 4 {
+        let blocks = split_vectors(b,mut f,header.probs.mv,best,left,above)
+        return Motion { reference, mode: 3, blocks }
+    }
+    let v = if mode == 3 { new_mv(b,mut f,header.probs.mv,best) } else { best }
+    Motion { reference, mode: 2, blocks: [v;16] }
+}
+
+priv fn rounded(n: i32, d: i32) -> i32 {
+    if n < 0 { -((-n+d/2)/d) } else { (n+d/2)/d }
+}
+
+priv fn sample_line(p: [u8], width: i32, height: i32, x: i32, y: i32, phase: i32, linear: bool) -> i32 {
+    let row = std.num.max(0,std.num.min(height-1,y))*width
+    let col = std.num.max(0,std.num.min(width-1,x))
+    let a = p[(row+col).to_u64()].to_i32()
+    if phase == 0 { return a }
+    if linear {
+        let b = p[(row+std.num.max(0,std.num.min(width-1,x+1))).to_u64()].to_i32()
+        return (a*(8-phase)+b*phase+4)>>3
+    }
+    let sum: i32 = 64
+    for i in 0..6i32 {
+        let pos = std.num.max(0,std.num.min(width-1,x+i-2))
+        sum += SIX[(phase*6+i).to_u64()] * p[(row+pos).to_u64()].to_i32()
+    }
+    vp8_clip(sum>>7).to_i32()
+}
+
+priv fn predict_block(p: [u8], width: i32, height: i32, x: i32, y: i32, v: MV, version: u32,
+    mut dst: [u8], start: u32) {
+    let fx = v.x & 7
+    let fy = v.y & 7
+    let linear = version != 0
+    for j in 0..4i32 {
+        for i in 0..4i32 {
+            let sx = x+i+(v.x>>3)
+            let sy = y+j+(v.y>>3)
+            let value = sample_line(p,width,height,sx,sy,fx,linear)
+            if fy != 0 {
+                if linear { value = (value*(8-fy) + sample_line(p,width,height,sx,sy+1,fx,true)*fy+4)>>3 }
+                else {
+                    let sum: i32 = 64
+                    for k in 0..6i32 { sum += SIX[(fy*6+k).to_u64()] * sample_line(p,width,height,sx,sy+k-2,fx,false) }
+                    value = sum>>7
+                }
+            }
+            dst[start+(j*32+i).to_u32()] = vp8_clip(value)
+        }
+    }
+}
+
+priv fn compensate(frame: Planes, mv: Motion, x: u32, y: u32, version: u32, mut dec: Vp8Decoder) {
+    let w = dec.y_stride.to_i32()
+    let h = dec.mbh.to_i32()*16
+    for k in 0..16u32 {
+        let xx = (k&3)*4
+        let yy = (k>>2)*4
+        predict_block(frame.y,w,h,(x*16+xx).to_i32(),(y*16+yy).to_i32(),mv.blocks[k],version,mut dec.ybr,40+xx+32*yy)
+    }
+    for k in 0..4u32 {
+        let xx = (k&1)*4
+        let yy = (k>>1)*4
+        let i = xx/2+yy*2
+        let v = MV {}
+        for j in [i,i+1,i+4,i+5] { v.x += mv.blocks[j].x; v.y += mv.blocks[j].y }
+        v.x = rounded(v.x,8); v.y = rounded(v.y,8)
+        if version == 3 { v.x &= -8; v.y &= -8 }
+        let dx = (x*8+xx).to_i32()
+        let dy = (y*8+yy).to_i32()
+        predict_block(frame.u,w/2,h/2,dx,dy,v,version,mut dec.ybr,584+xx+32*yy)
+        predict_block(frame.v,w/2,h/2,dx,dy,v,version,mut dec.ybr,600+xx+32*yy)
+    }
+}

@@ -338,6 +338,14 @@ priv fn on_done(mut h: Host, move p: Pending, move bytes: Vec<u8>) {
         }
         .Script(ix) => script_response(mut h, ix, status, kind, bytes, p.head)
         .Media { ix, generation } => {
+            let mp4 = std.os.target() is .Windows && essence(kind) == "video/mp4"
+            if status >= 200 && status < 300 && (mp4 || essence(kind) == "video/webm") {
+                let origin = frame_origin(h, h.at)
+                let opaque = !(p.head is .Some(hd) && !hd.opaque && !hd.corp_blocked &&
+                    (hd.cors || hd.url.starts_with("data:") || origin != "null" && fetch_origin(hd.url) == origin))
+                video_arrived(mut h, ix, generation, move bytes, opaque, mp4)
+                return
+            }
             let wav = status >= 200 && status < 300 && (essence(kind) is "audio/wav" | "audio/x-wav" | "audio/wave")
             media_arrived(mut h, ix, generation, if wav { .Some(move bytes) } else { .None })
         }
@@ -427,6 +435,7 @@ priv fn on_failed(mut h: Host, move p: Pending, kind: net.ErrorKind, message: st
         }
         .Media { ix, generation } => {
             csp_redirect_note(mut h, "media-src", base.NO_NODE, blocked_url.clone())
+            if ix < h.html_api.media.len() && h.html_api.media[ix].generation == generation { h.html_api.media[ix].failure = 2 }
             media_arrived(mut h, ix, generation, .None)
         }
         .Bound { .. } => {}

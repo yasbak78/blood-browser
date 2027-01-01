@@ -71,6 +71,17 @@ pub fn call_webaudio(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool 
                     }
                 }
             }
+            24 => {
+                try {
+                    webaudio_24_do(mut rt, a)?
+                    let result = rt.ret
+                    rt.ret = rt.promise_of(result)?
+                } catch {
+                    js.Throw { v } => {
+                        rt.ret = web.rejected_call(mut rt, a, v)
+                    }
+                }
+            }
             _ => web.bind.missing(mut rt)?
         }
         true
@@ -174,4 +185,18 @@ priv fn webaudio_21(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated }
 priv fn webaudio_23_do(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_OFFLINE_AUDIO_CONTEXT, web.CLS_OFFLINE_AUDIO_CONTEXT)?
     rt.ret = web.OfflineAudioContext_start_rendering(mut rt, this)?
+}
+
+/// OfflineAudioContext.decodeAudioData
+@inline(never)
+priv fn webaudio_24_do(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
+    let this = web.bind.this_slot(mut rt, a, web.CLS_OFFLINE_AUDIO_CONTEXT, web.CLS_OFFLINE_AUDIO_CONTEXT)?
+    web.bind.need(mut rt, a, 1, "OfflineAudioContext.decodeAudioData")?
+    let v0 = web.bind.arg(rt, a, 0)
+    let x0: js.Value = web.bind.to_buffer(mut rt, v0, "ArrayBuffer")?
+    let v1 = web.bind.arg(rt, a, 1)
+    let x1: js.Value = if v1 == js.UNDEFINED { js.NULL } else { web.bind.to_callback_or_null(mut rt, v1)? }
+    let v2 = web.bind.arg(rt, a, 2)
+    let x2: js.Value = if v2 == js.UNDEFINED { js.NULL } else { web.bind.to_callback_or_null(mut rt, v2)? }
+    rt.ret = web.OfflineAudioContext_decode_audio_data(mut rt, this, x0, x1, x2)?
 }

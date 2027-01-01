@@ -1068,7 +1068,7 @@ pub const IFACES: [web.Iface; 563] = [
     web.Iface { name: "NodeIterator", parent: 0, area: 6, from: 632, to: 640, ctor: 0x1bb, ctor_len: 0, flags: 4097, store: 113 },
     web.Iface { name: "NodeList", parent: 0, area: 6, from: 640, to: 643, ctor: 0x1bc, ctor_len: 0, flags: 4129, store: 114 },
     web.Iface { name: "RadioNodeList", parent: 444, area: 11, from: 1432, to: 1433, ctor: 0x1bd, ctor_len: 0, flags: 4129, store: 114 },
-    web.Iface { name: "OfflineAudioContext", parent: 0, area: 20, from: 9, to: 15, ctor: 0x18000e, ctor_len: 3, flags: 4097, store: 115 },
+    web.Iface { name: "OfflineAudioContext", parent: 0, area: 20, from: 9, to: 16, ctor: 0x18000e, ctor_len: 3, flags: 4097, store: 115 },
     web.Iface { name: "OffscreenCanvasRenderingContext2D", parent: 0, area: 1, from: 100, to: 174, ctor: 0x1bf, ctor_len: 0, flags: 6145, store: 116 },
     web.Iface { name: "Origin", parent: 0, area: 22, from: 61, to: 65, ctor: 0x1a007b, ctor_len: 0, flags: 6145, store: 117 },
     web.Iface { name: "Path2D", parent: 0, area: 1, from: 174, to: 185, ctor: 0x500f6, ctor_len: 0, flags: 6145, store: 118 },
@@ -13263,7 +13263,7 @@ pub const MEMBERS_URL: [web.Member; 42] = [
     web.Member { name: "forEach", kind: 0, len: 1, flags: 0, get: 0x3002b, set: 0xffffffff }
 ]
 
-pub const MEMBERS_WEBAUDIO: [web.Member; 15] = [
+pub const MEMBERS_WEBAUDIO: [web.Member; 16] = [
     // AudioBuffer
     web.Member { name: "sampleRate", kind: 1, len: 0, flags: 0, get: 0x180000, set: 0xffffffff },
     web.Member { name: "length", kind: 1, len: 0, flags: 0, get: 0x180002, set: 0xffffffff },
@@ -13281,7 +13281,8 @@ pub const MEMBERS_WEBAUDIO: [web.Member; 15] = [
     web.Member { name: "sampleRate", kind: 1, len: 0, flags: 0, get: 0x180013, set: 0xffffffff },
     web.Member { name: "createBuffer", kind: 0, len: 3, flags: 0, get: 0x180015, set: 0xffffffff },
     web.Member { name: "createBufferSource", kind: 0, len: 0, flags: 0, get: 0x180016, set: 0xffffffff },
-    web.Member { name: "startRendering", kind: 0, len: 0, flags: 0, get: 0x180017, set: 0xffffffff }
+    web.Member { name: "startRendering", kind: 0, len: 0, flags: 0, get: 0x180017, set: 0xffffffff },
+    web.Member { name: "decodeAudioData", kind: 0, len: 1, flags: 0, get: 0x180018, set: 0xffffffff }
 ]
 
 pub const MEMBERS_WEBSOCKETS: [web.Member; 19] = [

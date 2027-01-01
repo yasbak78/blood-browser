@@ -11,6 +11,8 @@ namespace jsjit
 /// engine, whose ownership signatures Blood 0.0.21 cannot infer in reasonable
 /// time or memory. An operation is checked against its declared signature.
 pub shareable service RunGenerated {
+    /// In-memory access units and pixels only. No file handles or native addresses.
+    fn avc(op: i32, id: i32, w: u32, h: u32, pts: i64, data: [u8], mut pixels: [u8]) -> i32
     /// `.None` means stay in the interpreter. No code is published yet.
     fn enter(code: GeneratedEntry) -> Option<u64>
     /// Memory resident in this process, for the page's limit. An operation because the engine may
@@ -27,6 +29,7 @@ pub shareable service RunGenerated {
 /// Everything below stays in the interpreter: tests, probes and benchmark roots. The process counts
 /// as small and steady, so only the heap limit applies.
 pub layer RunGenerated.Off: RunGenerated {
+    fn avc(op: i32, id: i32, w: u32, h: u32, pts: i64, data: [u8], mut pixels: [u8]) -> i32 { -1 }
     fn enter(code: GeneratedEntry) -> Option<u64> { .None }
     fn resident_bytes() -> Option<u64> { .Some(1_048_576) }
     fn native(mut rt: js.Runtime, module: u32, id: u32, base: u32, argc: u32) -> bool {

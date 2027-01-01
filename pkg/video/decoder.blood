@@ -1,0 +1,245 @@
+/// Inter-picture state per element. Never retain a borrowed compressed slice.
+/// Four reusable plane slots bound last, golden, alternate and current storage.
+namespace video
+
+priv const INTER_B: [u8;9] = [120,90,79,133,87,85,80,111,151]
+
+priv struct Planes { y: Vec<u8> = [], u: Vec<u8> = [], v: Vec<u8> = [] }
+pub struct Decoder {
+    priv width: u32 = 0
+    priv height: u32 = 0
+    priv slots: Vec<Planes> = []
+    priv refs: [u32;4] = [0;4]
+    priv probs: Entropy = Entropy {}
+    priv segment: Option<Vp8SegmentHeader> = .None
+    priv filter: Option<Vp8FilterHeader> = .None
+    priv map: Vec<u8> = []
+}
+
+pub fn Decoder.new() -> Decoder { Decoder {} }
+
+priv struct Inter {
+    probs: Entropy = Entropy {}
+    bias: [bool;4] = [false;4]
+    update: [bool;4] = [true;4]
+    copy: [u32;4] = [0;4]
+    intra: u32 = 0
+    last: u32 = 0
+    golden: u32 = 0
+}
+
+priv fn frame_header(b: [u8], mut state: Decoder, mut dec: Vp8Decoder, key: bool) -> Inter fails { Error } {
+    if !key {
+        if state.segment is .Some(s) { dec.segment_header = s }
+        if state.filter is .Some(f) { dec.filter_header = f }
+        dec.token_prob = state.probs.token
+    }
+    vp8_parse_partitions(b,key,mut dec)?
+    state.segment = .Some(dec.segment_header)
+    state.filter = .Some(dec.filter_header)
+    vp8_parse_quant(mut dec)
+    let h = Inter { probs: state.probs }
+    if !key {
+        for i in 2..4u32 { h.update[i] = vp8_read_bit(mut dec.fp,128) != 0 }
+        for i in 2..4u32 {
+            if !h.update[i] {
+                let src = vp8_read_uint(mut dec.fp,128,2)
+                if src == 3 { fail Error.Malformed }
+                h.copy[i] = if src == 2 { 5-i } else { src }
+            }
+        }
+        for i in 2..4u32 { h.bias[i] = vp8_read_bit(mut dec.fp,128) != 0 }
+    }
+    let refresh = vp8_read_bit(mut dec.fp,128) != 0
+    if !key { h.update[1] = vp8_read_bit(mut dec.fp,128) != 0 }
+    vp8_parse_token_prob(mut dec)
+    h.probs.token = dec.token_prob
+    if !key {
+        h.intra = vp8_read_uint(mut dec.fp,128,8)
+        h.last = vp8_read_uint(mut dec.fp,128,8)
+        h.golden = vp8_read_uint(mut dec.fp,128,8)
+        if vp8_read_bit(mut dec.fp,128) != 0 {
+            for j in 0..4u32 { h.probs.y[j] = vp8_read_uint(mut dec.fp,128,8) }
+        }
+        if vp8_read_bit(mut dec.fp,128) != 0 {
+            for j in 0..3u32 { h.probs.uv[j] = vp8_read_uint(mut dec.fp,128,8) }
+        }
+        for j in 0..38u32 {
+            if vp8_read_bit(mut dec.fp,MV_UPDATE[j]) != 0 {
+                h.probs.mv[j] = std.num.max(1u32,2*vp8_read_uint(mut dec.fp,128,7))
+            }
+        }
+    }
+    if dec.fp.eof { fail Error.Malformed }
+    if refresh { state.probs = h.probs }
+    h
+}
+
+priv fn intra_modes(b: [u8], mut f: Vp8Fast, key: bool, h: Inter, x: u32, mut d: Vp8Decoder) {
+    if key {
+        d.use_pred_y16 = vp8_fast_read(b,mut f,145) != 0
+        if d.use_pred_y16 { vp8_parse_pred_y16(b,mut f,x,mut d) }
+        else { vp8_parse_pred_y4(true,b,mut f,x,mut d) }
+    } else {
+        let p = h.probs.y
+        let mode: u32 = if vp8_fast_read(b,mut f,p[0]) == 0 { 0 }
+            else if vp8_fast_read(b,mut f,p[1]) == 0 { if vp8_fast_read(b,mut f,p[2]) == 0 { 2 } else { 3 } }
+            else if vp8_fast_read(b,mut f,p[3]) == 0 { 1 } else { 4 }
+        d.use_pred_y16 = mode != 4
+        if mode == 4 { vp8_parse_pred_y4(false,b,mut f,x,mut d) } else { d.pred_y16 = mode }
+    }
+    let uv: [u32;3] = if key { [142,114,183] } else { h.probs.uv }
+    d.pred_c8 = if vp8_fast_read(b,mut f,uv[0]) == 0 { 0 }
+        else if vp8_fast_read(b,mut f,uv[1]) == 0 { 2 }
+        else if vp8_fast_read(b,mut f,uv[2]) == 0 { 3 } else { 1 }
+}
+
+priv fn filter_params(d: Vp8Decoder, mv: Motion, skip: bool, key: bool) -> Vp8FilterParam {
+    let f = d.filter_header
+    let level = f.level
+    if d.segment_header.use_segment {
+        let delta = d.segment_header.filter_strength[d.segment]
+        level = if d.segment_header.relative_delta { level+delta } else { delta }
+        level = vp8_clamp_index(level,63).to_i32()
+    }
+    if f.use_lf_delta {
+        level += f.ref_lf_delta[mv.reference]
+        if mv.reference != 0 || !d.use_pred_y16 { level += f.mode_lf_delta[mv.mode] }
+    }
+    let l = vp8_clamp_index(level,63)
+    let sharp = f.sharpness
+    let inner = if sharp == 0 { l } else { std.num.min(9-sharp,l >> (if sharp > 4 { 2u32 } else { 1u32 })) }
+    let limit = std.num.max(1u32,inner)
+    let high: u8 = if l >= 40 { if key { 2 } else { 3 } } else if l >= 20 && !key { 2 } else if l >= 15 { 1 } else { 0 }
+    Vp8FilterParam { level: if l == 0 { 0 } else { (2*l+limit).to_u8() }, ilevel: limit.to_u8(), hlevel: high,
+        inner: !d.use_pred_y16 || !skip }
+}
+
+priv fn filter_plane(mut p: [u8], x: u32, y: u32, stride: u32, size: u32, f: Vp8FilterParam, simple: bool) {
+    let start = ((y*stride+x)*size).to_u64()
+    for axis in 0..2u32 {
+        let step: u32 = if axis == 0 { 1 } else { stride }
+        let along: u32 = if axis == 0 { stride } else { 1 }
+        for i in 0..size/4 {
+            if i == 0 && (if axis == 0 { x == 0 } else { y == 0 }) { continue }
+            if i != 0 && !f.inner { break }
+            let at = start + (i*4*step).to_u64()
+            let level = f.level.to_i32() + if i == 0 { 4 } else { 0 }
+            if simple { vp8_filter2(mut p,size,level,at,along,step) }
+            else { vp8_filter246_loop(mut p,size,level,f.ilevel.to_i32(),f.hlevel.to_i32(),at,along,step,i != 0,false) }
+        }
+    }
+}
+
+priv fn decode_blocks(b: [u8], key: bool, version: u32, h: Inter, mut state: Decoder, mut d: Vp8Decoder) fails { Error } {
+    let first: u64 = if key { 10 } else { 3 }
+    let head = b[first..first+d.first_partition_len.to_u64()]
+    let f = vp8_partition_to_fast(d.fp)
+    d.y_stride = d.mbw*16
+    d.c_stride = d.mbw*8
+    let count = (d.mbw*d.mbh).to_u64()
+    d.y = Vec.filled(count*256,0u8)
+    d.cb = Vec.filled(count*64,0u8)
+    d.cr = Vec.filled(count*64,0u8)
+    let empty = Vp8Mb { pred: [0;4], nz_mask: 0, nz_y16: 0 }
+    d.up_mb = Vec.filled(d.mbw.to_u64(),empty)
+    let above = Vec.filled(d.mbw.to_u64(),Motion {})
+    for y in 0..d.mbh {
+        d.left_mb = empty
+        let part = y & (d.n_op-1)
+        let pos = d.part_start[part]
+        let tokens = b[pos..pos+d.part_len[part]]
+        let tok = vp8_load_tok_fast(part,mut d)
+        let left = Motion {}
+        let diagonal = Motion {}
+        for x in 0..d.mbw {
+            let index = y*d.mbw+x
+            vp8_prepare_ybr(x,y,mut d)
+            d.segment = 0
+            if d.segment_header.update_map {
+                let prob = d.segment_header.prob
+                let branch = vp8_fast_read(head,mut f,prob[0])
+                d.segment = branch*2+vp8_fast_read(head,mut f,prob[branch+1])
+                state.map[index] = d.segment.to_u8()
+            } else if d.segment_header.use_segment { d.segment = state.map[index].to_u32() }
+            let skip = d.use_skip_prob && vp8_fast_read(head,mut f,d.skip_prob) != 0
+            d.coeff = [0;400]
+            d.nz_dc_mask = 0; d.nz_ac_mask = 0; d.y2_dirty = false
+            let mv = Motion {}
+            if key || vp8_fast_read(head,mut f,h.intra) == 0 { intra_modes(head,mut f,key,h,x,mut d) }
+            else {
+                let reference: u32 = if vp8_fast_read(head,mut f,h.last) == 0 { 1 }
+                    else if vp8_fast_read(head,mut f,h.golden) == 0 { 2 } else { 3 }
+                mv = motion(head,mut f,h,reference,x,y,d.mbw,d.mbh,above[x],left,diagonal)
+                d.use_pred_y16 = mv.mode != 3
+                compensate(state.slots[state.refs[reference]],mv,x,y,version,mut d)
+            }
+            diagonal = above[x]; above[x] = mv; left = mv
+            if f.eof { fail Error.Malformed }
+            let zero = skip
+            if skip {
+                d.left_mb.nz_mask = 0; d.up_mb[x].nz_mask = 0
+                if d.use_pred_y16 { d.left_mb.nz_y16 = 0; d.up_mb[x].nz_y16 = 0 }
+            } else { zero = vp8_parse_residuals(tokens,mut tok,x,mut d)? }
+            if tok.eof { fail Error.Malformed }
+            vp8_reconstruct_macroblock(x,y,mv.reference != 0,mut d)
+            vp8_store_macroblock(x,y,mut d)
+            let params = filter_params(d,mv,zero,key)
+            d.per_mb_filter.push(params)
+        }
+        vp8_save_tok_fast(part,tok,mut d)
+    }
+    if version <= 1 && d.filter_header.level != 0 {
+        for y in 0..d.mbh {
+            for x in 0..d.mbw {
+                let f = d.per_mb_filter[y*d.mbw+x]
+                if f.level == 0 { continue }
+                let ys = d.y_stride
+                let cs = d.c_stride
+                filter_plane(mut d.y,x,y,ys,16,f,d.filter_header.simple)
+                if !d.filter_header.simple {
+                    filter_plane(mut d.cb,x,y,cs,8,f,false)
+                    filter_plane(mut d.cr,x,y,cs,8,f,false)
+                }
+            }
+        }
+    }
+}
+
+priv fn rgba(d: Vp8Decoder, colour: Colour) -> Vec<u8> {
+    let matrix = conversion(colour.mode(d.height))
+    let p: Vec<u8> = Vec.filled((d.width*d.height*4).to_u64(),0)
+    for y in 0..d.height {
+        for x in 0..d.width {
+            let c = (y>>1)*d.c_stride+(x>>1)
+            let (r,g,b) = rgb(matrix,d.y[y*d.y_stride+x],d.cb[c],d.cr[c])
+            let i = (y*d.width+x)*4
+            p[i] = r; p[i+1] = g; p[i+2] = b
+            p[i+3] = 255
+        }
+    }
+    p
+}
+
+pub fn Decoder.decode(mut state: Decoder, b: [u8], w: u32, h: u32, colour: Colour = Colour {}) -> Vec<u8> fails { Error } {
+    if !dimensions(w.to_u64(),h.to_u64()) { fail Error.Unsupported }
+    let key = vp8_header(b,w,h)?
+    let tag = le24(b,0)
+    let d = vp8_decoder(b,w,h,tag>>5)
+    if key {
+        state = Decoder { width: w, height: h }
+        state.map = Vec.filled((d.mbw*d.mbh).to_u64(),0u8)
+        for _ in 0..4 { state.slots.push(Planes {}) }
+    } else if state.width != w || state.height != h { fail Error.Malformed }
+    let header = frame_header(b,mut state,mut d,key)?
+    decode_blocks(b,key,(tag>>1)&7,header,mut state,mut d)?
+    let pixels: Vec<u8> = if tag & 16 != 0 { rgba(d,colour) } else { [] }
+    let slot: u32 = 0
+    while slot == state.refs[1] || slot == state.refs[2] || slot == state.refs[3] { slot += 1 }
+    state.slots[slot] = Planes { y: std.mem.take(mut d.y), u: std.mem.take(mut d.cb), v: std.mem.take(mut d.cr) }
+    for i in [3u32,2u32] {
+        if header.copy[i] != 0 { state.refs[i] = state.refs[header.copy[i]] }
+    }
+    for i in 1..4u32 { if header.update[i] { state.refs[i] = slot } }
+    pixels
+}

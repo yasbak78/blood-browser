@@ -4,9 +4,9 @@ pub const VERSION: str = "0.1.1"
 
 pub fn main() -> u8 {
     let entered = std.perf.now_ns()
-    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks, Sys, WinProcInfo, jsjit.Native } {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks, Sys, WinProcInfo, AvcNative, jsjit.Native } {
     let mode = std.sys.Env.var("BLOOD_JS_JIT") ?? ""
-    provide { std.Unsafe } { provide { jsjit.GeneratedABI } { provide { jsjit.PageProcess.Live, Generated } {
+    provide { std.Unsafe } { provide { jsjit.GeneratedABI } { provide { jsjit.PageProcess.Live, AvcPlatform.Live, Generated } {
         jsjit.GeneratedABI.allow(if mode is "" | "1" | "trace" { 1 } else { 0 })
         let args = std.os.args()
         if std.os.target() is .Windows && args.len() == 2 && args[0] == "__windows_root" {

@@ -19,6 +19,9 @@ interface AudioBufferSourceNode {
   undefined start(optional double when = 0, optional double offset = 0, optional double duration);
 };
 
+callback DecodeSuccessCallback = undefined (AudioBuffer decodedData);
+callback DecodeErrorCallback = undefined (DOMException error);
+
 [Exposed=Window]
 interface OfflineAudioContext {
   constructor(long numberOfChannels, long length, float sampleRate);
@@ -28,4 +31,7 @@ interface OfflineAudioContext {
   AudioBuffer createBuffer(long numberOfChannels, long length, float sampleRate);
   AudioBufferSourceNode createBufferSource();
   Promise<AudioBuffer> startRendering();
+  Promise<AudioBuffer> decodeAudioData(ArrayBuffer audioData,
+      optional DecodeSuccessCallback? successCallback = null,
+      optional DecodeErrorCallback? errorCallback = null);
 };

@@ -3,7 +3,10 @@ namespace app
 /// The page's permission. A native runs under it again, so the scripts it calls back keep the permission at every depth.
 /// Here and not beside `RunGenerated.Off`: the engine holds no capability, and
 /// Blood charges a service's strongest layer to the package that defines it.
-priv layer Generated: jsjit.RunGenerated needs { jsjit.PageProcess } {
+priv layer Generated: jsjit.RunGenerated needs { jsjit.PageProcess, AvcPlatform } {
+    fn avc(op: i32, id: i32, w: u32, h: u32, pts: i64, data: [u8], mut pixels: [u8]) -> i32 {
+        AvcPlatform.avc(op, id, w, h, pts, data, mut pixels)
+    }
     fn enter(code: jsjit.GeneratedEntry) -> Option<u64> { jsjit.PageProcess.enter(code) }
     fn resident_bytes() -> Option<u64> { jsjit.PageProcess.resident_bytes() }
     fn native(mut rt: js.Runtime, module: u32, id: u32, base: u32, argc: u32) -> bool {

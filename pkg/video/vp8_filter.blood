@@ -1,0 +1,82 @@
+// Adapted from Anomaly Blood v0.0.28, pkg/image/vp8. See LICENSE-vp8.
+namespace video
+
+@inline
+@overflow(wrap)
+priv fn vp8_abs(value: i32) -> i32 { if value < 0 { -value } else { value } }
+@overflow(wrap)
+@inline
+priv fn vp8_clamp15(value: i32) -> i32 { if value < -16 { -16 } else if value > 15 { 15 } else { value } }
+@overflow(wrap)
+@inline
+priv fn vp8_clamp127(value: i32) -> i32 { if value < -128 { -128 } else if value > 127 { 127 } else { value } }
+
+@overflow(wrap)
+@inline
+priv fn vp8_filter2(mut pixels: [u8], count: u32, level: i32, start: u64, istep: u32, jstep: u32) {
+    let at = start
+    let step = jstep.to_u64()
+    for _ in 0..count {
+        let p1 = pixels[at - 2 * step].to_i32()
+        let p0 = pixels[at - step].to_i32()
+        let q0 = pixels[at].to_i32()
+        let q1 = pixels[at + step].to_i32()
+        if (vp8_abs(p0 - q0) << 1) + (vp8_abs(p1 - q1) >> 1) <= level {
+            let a = 3 * (q0 - p0) + vp8_clamp127(p1 - q1)
+            let a1 = vp8_clamp15((a + 4) >> 3)
+            let a2 = vp8_clamp15((a + 3) >> 3)
+            pixels[at - step] = vp8_clip(p0 + a2)
+            pixels[at] = vp8_clip(q0 - a1)
+        }
+        at += istep.to_u64()
+    }
+}
+
+@overflow(wrap)
+@inline
+priv fn vp8_filter246_loop(mut pixels: [u8], count: u32, level: i32, ilevel: i32, hlevel: i32, start: u64, istep: u32, jstep: u32, four: bool, image_rs: bool) {
+    let at = start
+    let step = jstep.to_u64()
+    for _ in 0..count {
+        let p3 = pixels[at - 4 * step].to_i32()
+        let p2 = pixels[at - 3 * step].to_i32()
+        let p1 = pixels[at - 2 * step].to_i32()
+        let p0 = pixels[at - step].to_i32()
+        let q0 = pixels[at].to_i32()
+        let q1 = pixels[at + step].to_i32()
+        let q2 = pixels[at + 2 * step].to_i32()
+        let q3 = pixels[at + 3 * step].to_i32()
+        if (vp8_abs(p0 - q0) << 1) + (vp8_abs(p1 - q1) >> 1) <= level
+            && vp8_abs(p3 - p2) <= ilevel && vp8_abs(p2 - p1) <= ilevel && vp8_abs(p1 - p0) <= ilevel
+            && vp8_abs(q1 - q0) <= ilevel && vp8_abs(q2 - q1) <= ilevel && vp8_abs(q3 - q2) <= ilevel {
+            if vp8_abs(p1 - p0) > hlevel || vp8_abs(q1 - q0) > hlevel {
+                let a = 3 * (q0 - p0) + vp8_clamp127(p1 - q1)
+                let a1 = vp8_clamp15((a + 4) >> 3)
+                let a2 = vp8_clamp15((a + 3) >> 3)
+                pixels[at - step] = vp8_clip(p0 + a2)
+                pixels[at] = vp8_clip(q0 - a1)
+            } else if four {
+                let a = 3 * (q0 - p0)
+                let a1 = vp8_clamp15((a + 4) >> 3)
+                let a2 = vp8_clamp15((a + 3) >> 3)
+                let a3 = (a1 + 1) >> 1
+                pixels[at - 2 * step] = vp8_clip(if image_rs { p1 - a3 } else { p1 + a3 })
+                pixels[at - step] = vp8_clip(p0 + a2)
+                pixels[at] = vp8_clip(q0 - a1)
+                pixels[at + step] = vp8_clip(q1 - a3)
+            } else {
+                let a = vp8_clamp127(3 * (q0 - p0) + vp8_clamp127(p1 - q1))
+                let a1 = (27 * a + 63) >> 7
+                let a2 = (18 * a + 63) >> 7
+                let a3 = (9 * a + 63) >> 7
+                pixels[at - 3 * step] = vp8_clip(p2 + a3)
+                pixels[at - 2 * step] = vp8_clip(p1 + a2)
+                pixels[at - step] = vp8_clip(p0 + a1)
+                pixels[at] = vp8_clip(q0 - a1)
+                pixels[at + step] = vp8_clip(q1 - a2)
+                pixels[at + 2 * step] = vp8_clip(q2 - a3)
+            }
+        }
+        at += istep.to_u64()
+    }
+}

@@ -1,0 +1,116 @@
+/// A single mutable picture per element, just like a canvas. Only a change
+/// of intrinsic size invalidates layout. Each new frame replaces that node's
+/// content, never a cached image URL or the document's other pictures.
+namespace web
+
+pub struct Movie {
+    pub track: video.Track = video.Track {}
+    pub bytes: Vec<u8> = []
+    pub decoder: Vec<video.Decoder> = []
+    pub next: u64 = 0
+    pub avc: i32 = 0
+    pub input: u64 = 0
+    pub draining: bool = false
+    pub played: bool = false
+    pub opaque: bool = true
+    pub reserve: u64 = 0
+}
+
+priv fn video_clear(mut h: Host, i: u32) {
+    if h.html_api.media[i].movie.bytes.is_empty() { return }
+    let id = h.html_api.media[i].movie.avc
+    if id > 0 { h.retired_video.push(id) }
+    h.html_api.media[i].movie = Movie {}
+    let pic = h.html_api.media[i].picture
+    if pic < h.pictures.items.len() { h.pictures.items[pic] = .Broken }
+    h.view.layout_dirty = true
+}
+
+priv fn video_arrived(mut h: Host, i: u32, generation: u64, move bytes: Vec<u8>, opaque: bool, mp4: bool = false) {
+    if i >= h.html_api.media.len() || h.html_api.media[i].generation != generation { return }
+    let parsed = if mp4 { try video.mp4(bytes) } else { try video.webm(bytes) }
+    if move parsed is .Ok(track) {
+        // Include reference planes, padded macroblocks, current and previous
+        // RGBA pictures and scratch space in the page-wide reservation.
+        let reserve = bytes.len() + track.samples.len()*48 + track.config.len() + (if mp4 { 48u64 } else { 24u64 })*(track.width.to_u64()+15)*(track.height.to_u64()+15)
+        let total = reserve
+        for m in h.html_api.media { total += m.movie.reserve }
+        if total <= 128_000_000 {
+            let duration = track.duration
+            h.html_api.media[i].movie = Movie { track: move track, bytes: move bytes, opaque, reserve }
+            h.view.layout_dirty = true
+            if mp4 || (try video_step(mut h, i, true)) is .Ok(true) {
+                media_ready(mut h, i, generation, duration)
+                return
+            }
+            video_clear(mut h, i)
+        }
+    }
+    media_arrived(mut h, i, generation, .Some([]))
+}
+
+/// Decode in dependency order. A backward seek or a loop starts at a key
+/// frame. A long seek yields between batches, even with a dense time table.
+priv fn video_step(mut h: Host, i: u32, preload: bool = false) -> bool fails { video.Error } {
+    let pos = if preload { 0.0 } else { h.html_api.media[i].clock.position }
+    let m = std.mem.replace(mut h.html_api.media[i].movie, Movie {})
+    defer { h.html_api.media[i].movie = move m }
+    let w = m.track.width
+    let height = m.track.height
+    let n = m.track.samples.len()
+    if n == 0 { return true }
+    if m.next > 1 && m.track.samples[m.next-1].time > pos && m.track.samples[0].time <= pos { m.next = 0; m.decoder.clear() }
+    let end = m.next
+    while end < n && (end == 0 || !preload && m.track.samples[end].time <= pos) {
+        if m.track.samples[end].key { m.next = end }
+        end += 1
+    }
+    if preload {
+        while end < n && end < 4 && m.track.samples[end-1].invisible { end += 1 }
+    }
+    if m.decoder.is_empty() { m.decoder.push(video.Decoder.new()) }
+    let budget: u32 = 0
+    let count: u32 = 0
+    while m.next < end && count < 4 && budget < 2_097_152 {
+        let s = m.track.samples[m.next]
+        let px = m.decoder[0].decode(m.bytes[s.at..s.at+s.size], w, height, m.track.colour)?
+        m.next += 1
+        count += 1
+        budget += w*height
+        if s.invisible || px.is_empty() { continue }
+        video_picture(mut h,i,raster.Bitmap { w, h:height, px:move px })
+    }
+    let pic = h.html_api.media[i].picture
+    if (preload || m.next == n) && (pic >= h.pictures.items.len() || h.pictures.items[pic] is .Broken) { fail video.Error.Malformed }
+    m.next == end
+}
+
+priv fn video_picture(mut h: Host, i: u32, move bm: raster.Bitmap) {
+    let pic = h.html_api.media[i].picture
+    if pic < h.pictures.items.len() { h.pictures.items[pic] = .Pixels(move bm) }
+    else {
+        h.html_api.media[i].picture = h.pictures.items.len().to_u32()
+        h.pictures.items.push(.Pixels(move bm))
+    }
+}
+
+priv fn video_sizes(h: Host, mut out: Map<u32, layout.Replaced>) {
+    for k in h.html_api.media_ix.keys_view() {
+        if k >> 32 != h.at.to_u64() { continue }
+        let .Some(i) = h.html_api.media_ix.lookup(k) else { continue }
+        let w = h.html_api.media[i].movie.track.width.to_f32()
+        let height = h.html_api.media[i].movie.track.height.to_f32()
+        if height > 0.0 { out.insert(k.to_u32(), layout.Replaced { w, h: height, ratio: w / height }) }
+    }
+}
+
+priv fn video_pictures(mut h: Host) {
+    for k in h.html_api.media_ix.keys_view() {
+        if k >> 32 != h.at.to_u64() { continue }
+        let .Some(i) = h.html_api.media_ix.lookup(k) else { continue }
+        let pic = h.html_api.media[i].picture
+        if pic < h.pictures.items.len() && h.pictures.items[pic] is .Pixels(_) {
+            h.pictures.by_node.insert(k.to_u32(), pic)
+        }
+    }
+}

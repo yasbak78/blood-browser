@@ -1,0 +1,177 @@
+/// One one-shot alarm per active element. The page clock, never the number of
+/// scheduled callbacks, determines the position. No hardware audio output.
+namespace web
+
+priv fn queue_media(mut h: Host, i: u32, name: str) {
+    if !h.o.scripts { return }
+    let generation = h.html_api.media[i].generation
+    let node = h.html_api.media[i].node
+    h.view.scripts.media_events.push((i, generation, node, name.clone()))
+}
+
+priv fn media_alarm(mut h: Host, i: u32, delay: u32) {
+    h.cancel_callback(.MediaTick, i)
+    h.schedule(.MediaTick, i, delay, false)
+}
+
+priv fn media_sync(mut h: Host, i: u32) {
+    if h.html_api.media[i].clock.paused || h.html_api.media[i].network != 1 { return }
+    let n = h.html_api.media[i].node
+    let repeat = has_html(h.doc, n, "loop")
+    let hidden = h.view.hidden || h.out_of_sight()
+    let duration = h.html_api.media[i].duration
+    let t = h.page_now()
+    if h.html_api.media[i].clock.advance(t, duration, repeat, hidden) {
+        if !h.html_api.media[i].movie.bytes.is_empty() {
+            h.html_api.media[i].finish_pending = true
+            return
+        }
+        queue_media(mut h, i, "timeupdate")
+        queue_media(mut h, i, "pause")
+        queue_media(mut h, i, "ended")
+        if !h.html_api.media[i].seeking && h.html_api.media[i].pending.is_empty() { h.cancel_callback(.MediaTick, i) }
+    }
+}
+
+priv fn settle_media(mut rt: js.Runtime, i: u32, abort: bool) needs { jsjit.RunGenerated } {
+    let generation = rt.host.html_api.media[i].generation
+    let network = rt.host.html_api.media[i].network
+    let pending = std.mem.take(mut rt.host.html_api.media[i].pending)
+    for (token, root) in pending {
+        if !abort && token == generation && network == 2 {
+            rt.host.html_api.media[i].pending.push((token, root))
+            continue
+        }
+        let promise = rt.rooted(root)
+        if abort || token != generation || network != 1 {
+            let name = if abort || token != generation { "AbortError" } else { "NotSupportedError" }
+            let error = html_error(mut rt, name)
+            rt.reject(promise, error.v)
+        } else { rt.resolve(promise, js.UNDEFINED) }
+        rt.unroot(root)
+    }
+}
+
+priv fn media_tick(mut rt: js.Runtime, i: u32) needs { jsjit.RunGenerated } {
+    if i >= rt.host.html_api.media.len() { return }
+    let n = rt.host.html_api.media[i].node
+    if rt.host.html_api.media_ix.lookup(html_key(rt.host, n)) != .Some(i) { return }
+    media_sync(mut rt.host, i)
+    if !rt.host.html_api.media[i].movie.bytes.is_empty() {
+        let waiting = avc_waiting(rt.host, i)
+        let step = if rt.host.html_api.media[i].movie.track.nal_bytes != 0 { try avc_step(mut rt.host,i) } else { try video_step(mut rt.host,i) }
+        if waiting && !avc_waiting(rt.host, i) {
+            media_can_play(mut rt.host,i)
+            if !rt.host.html_api.media[i].clock.paused { queue_media(mut rt.host,i,"playing") }
+        }
+        match step {
+            .Ok(false) => { media_alarm(mut rt.host, i, 1); return }
+            .Err(_) => {
+                video_clear(mut rt.host, i)
+                video_collect(mut rt.host)
+                rt.host.html_api.media[i].duration = std.f64.NAN
+                rt.host.html_api.media[i].failure = 3
+                rt.host.html_api.media[i].network = 3
+                rt.host.html_api.media[i].clock.paused = true
+                rt.host.html_api.media[i].finish_pending = false
+                rt.host.html_api.media[i].seeking = false
+                queue_media(mut rt.host, i, "error")
+                settle_media(mut rt, i, false)
+                return
+            }
+            _ => {}
+        }
+    }
+    if rt.host.html_api.media[i].finish_pending {
+        rt.host.html_api.media[i].finish_pending = false
+        queue_media(mut rt.host, i, "timeupdate")
+        queue_media(mut rt.host, i, "pause")
+        queue_media(mut rt.host, i, "ended")
+    }
+    if rt.host.html_api.media[i].seeking && !avc_waiting(rt.host, i) {
+        rt.host.html_api.media[i].seeking = false
+        queue_media(mut rt.host, i, "timeupdate")
+        queue_media(mut rt.host, i, "seeked")
+    }
+    settle_media(mut rt, i, false)
+    if rt.host.html_api.media[i].clock.paused || rt.host.html_api.media[i].network != 1 { return }
+    let t = rt.host.page_now()
+    let hidden = rt.host.view.hidden || rt.host.out_of_sight()
+    if !hidden && t.saturating_sub(rt.host.html_api.media[i].notified) >= 250_000_000 {
+        rt.host.html_api.media[i].notified = t
+        queue_media(mut rt.host, i, "timeupdate")
+    }
+    let left = rt.host.html_api.media[i].duration - rt.host.html_api.media[i].clock.position
+    let ms = left * 1000.0 / rt.host.html_api.media[i].clock.rate
+    let m: view Movie = rt.host.html_api.media[i].movie
+    if m.next < m.track.samples.len() {
+        let next = (m.track.samples[m.next].time - rt.host.html_api.media[i].clock.position) * 1000.0 / rt.host.html_api.media[i].clock.rate
+        ms = std.num.min(ms, std.num.max(next, rt.host.o.frame_ns.to_f64() / 1e6))
+    }
+    let delay = if hidden { 1000 } else { std.num.max(1.0, std.num.min(ms.ceil(), 250.0)).to_u32() }
+    media_alarm(mut rt.host, i, delay)
+}
+
+pub fn HTMLMediaElement_pause(mut rt: js.Runtime, this: base.NodeId) needs { jsjit.RunGenerated } {
+    let i = media_ix(mut rt.host, this)
+    media_sync(mut rt.host, i)
+    rt.host.html_api.media[i].allow_autoplay = false
+    if rt.host.html_api.media[i].clock.paused { return }
+    rt.host.html_api.media[i].clock.paused = true
+    if !rt.host.html_api.media[i].seeking { rt.host.cancel_callback(.MediaTick, i) }
+    queue_media(mut rt.host, i, "timeupdate")
+    queue_media(mut rt.host, i, "pause")
+    settle_media(mut rt, i, true)
+}
+
+pub fn HTMLMediaElement_play(mut rt: js.Runtime, this: base.NodeId) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {
+    let i = media_ix(mut rt.host, this)
+    if rt.host.html_api.media[i].network == 0 {
+        let start = rt.host.html_api.media[i].clock.position
+        let rate = rt.host.html_api.media[i].clock.rate
+        media_request(mut rt.host, this)
+        rt.host.html_api.media[i].clock.position = start
+        rt.host.html_api.media[i].clock.rate = rate
+    }
+    let network = rt.host.html_api.media[i].network
+    if network == 0 || network == 3 { fail html_error(mut rt, "NotSupportedError") }
+    media_sync(mut rt.host, i)
+    if rt.host.html_api.media[i].clock.paused {
+        let t = rt.host.page_now()
+        rt.host.html_api.media[i].finish_pending = false
+        rt.host.html_api.media[i].clock.start(t)
+        rt.host.html_api.media[i].notified = t
+        queue_media(mut rt.host, i, "play")
+        let ready = network == 1 && !avc_waiting(rt.host, i)
+        queue_media(mut rt.host, i, if ready { "playing" } else { "waiting" })
+    }
+    let p = rt.new_promise()
+    let root = rt.root(p)
+    let generation = rt.host.html_api.media[i].generation
+    rt.host.html_api.media[i].pending.push((generation, root))
+    if network == 1 { media_alarm(mut rt.host, i, 0) }
+    p
+}
+
+priv fn media_discover(mut h: Host, n: base.NodeId, changed: bool) {
+    if !h.o.scripts { return }
+    if !changed && media_network_state(h, n) != 0 { return }
+    let i = media_ix(mut h, n)
+    if changed && h.html_api.media[i].network != 0 {
+        media_request(mut h, n)
+        return
+    }
+    if !has_html(h.doc, n, "autoplay") && ha(h.doc, n, "preload") == "none" { return }
+    h.cancel_callback(.MediaLoad, i)
+    h.schedule(.MediaLoad, i, 0, false)
+}
+
+priv fn avc_waiting(h: Host, i: u32) -> bool {
+    h.html_api.media[i].movie.track.nal_bytes != 0 && !h.html_api.media[i].movie.played
+}
+
+priv fn media_can_play(mut h: Host, i: u32) {
+    queue_media(mut h,i,"loadeddata")
+    queue_media(mut h,i,"canplay")
+    queue_media(mut h,i,"canplaythrough")
+}

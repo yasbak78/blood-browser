@@ -70,7 +70,14 @@ priv fn cv_source(mut rt: js.Runtime, value: js.Value, extended: bool, bitmap: b
         // An <img> shows what there is of a cut file, a bitmap needs all of it.
         if images.items[0] is .Encoded(e) && e.cut { fail cv_error(mut rt,"InvalidStateError") }
         out.bm = paint.picture_bitmap(mut rt.host.db,images,0) ?? raster.Bitmap.new(0,0)
-    } else if r.cls == CLS_HTML_IMAGE_ELEMENT || r.cls == CLS_SVG_IMAGE_ELEMENT || r.cls == CLS_HTML_VIDEO_ELEMENT {
+    } else if r.cls == CLS_HTML_VIDEO_ELEMENT {
+        let .Some(i) = rt.host.html_api.media_ix.lookup(html_key(rt.host,r.as_node())) else { return ImageBitmap {} }
+        let pic = rt.host.html_api.media[i].picture
+        if pic >= rt.host.pictures.items.len() { return ImageBitmap {} }
+        let .Pixels(bm) = rt.host.pictures.items[pic] else { return ImageBitmap {} }
+        out.bm = bm.clone()
+        out.tainted = rt.host.html_api.media[i].movie.opaque
+    } else if r.cls == CLS_HTML_IMAGE_ELEMENT || r.cls == CLS_SVG_IMAGE_ELEMENT {
         let .Some(use) = rt.host.view.images.lookup(r.ix) else { return ImageBitmap {} }
         let slot: view ImageSlot = rt.host.images[use.ix]
         if slot.state is .Loading { return ImageBitmap {} }

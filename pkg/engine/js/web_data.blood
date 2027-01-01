@@ -48,6 +48,19 @@ pub fn Runtime.view_width(rt: Runtime, v: Value) -> u64 {
     1
 }
 
+/// Transfer a whole ArrayBuffer to a native task without copying or
+/// changing the runtime's accounting for the live bytes.
+pub fn Runtime.transfer_array_buffer(mut rt: Runtime, source: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    if rt.class_of(source) != CLASS_ARRAY_BUFFER || detached(rt, source) || rt.hidden(source, 2) == TRUE ||
+        immutable_buffer(rt, source) || wasm_locked(rt, source) { fail rt.type_error("Buffer is not transferable") }
+    let owned = new_buffer(mut rt, rt.proto(P_ARRAY_BUFFER), 0, UNDEFINED, false)?
+    let dst = rt.hidden(owned, 0).ix()
+    let src = rt.hidden(source, 0).ix()
+    rt.buffers.swap(dst.to_u64(), src.to_u64())
+    detach_buffer(mut rt, source)
+    owned
+}
+
 /// Transfer the backing store without copying, preserving the byte offset.
 /// The caller may request a shorter view of whole elements for a BYOB result.
 pub fn Runtime.transfer_view(mut rt: Runtime, v: Value, bytes: u64, as_u8: bool) -> Value needs { jsjit.RunGenerated } fails { Throw } {
