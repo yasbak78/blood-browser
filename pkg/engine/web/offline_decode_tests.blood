@@ -1,0 +1,59 @@
+namespace web
+
+test "decodeAudioData is a native offline context method" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt, false)
+    assert win_eval(mut rt, "typeof new OfflineAudioContext(1,4,8000).decodeAudioData === 'function'")? == js.TRUE
+}
+
+test "decodeAudioData detaches PCM16 WAV and preserves stereo across collection" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt, false)
+    let _ = win_eval(mut rt, """
+        var events=[], result=false;
+        (function(){
+            const c=new OfflineAudioContext(2,3,8000);
+            const wave=new Uint8Array([
+                82,73,70,70,58,0,0,0,87,65,86,69,
+                74,85,78,75,1,0,0,0,42,0,
+                102,109,116,32,16,0,0,0,1,0,2,0,64,31,0,0,0,125,0,0,4,0,16,0,
+                100,97,116,97,12,0,0,0,0,128,0,0,0,64,0,192,0,0,255,127
+            ]);
+            let seen;
+            const p=c.decodeAudioData(wave.buffer, b=>{seen=b;events.push("callback")});
+            events.push(wave.byteLength);
+            p.then(b=>{
+                events.push("then");
+                const l=b.getChannelData(0), r=b.getChannelData(1);
+                result=seen===b && b instanceof AudioBuffer && b.length===3 &&
+                    b.sampleRate===8000 && b.numberOfChannels===2 &&
+                    l[0]===-1 && Math.abs(l[1]-.5)<.00004 && l[2]===0 &&
+                    r[0]===0 && r[1]===-.5 && Math.abs(r[2]-1)<.00004;
+            });
+        })()
+        """)?
+    rt.collect()
+    rt.run_jobs()?
+    assert win_eval(mut rt, "result && events.join()==='0,callback,then'")? == js.TRUE
+}
+
+test "decodeAudioData rejects bad input without throwing or consuming a view" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt, false)
+    let _ = win_eval(mut rt, """
+        var done=false, invalid=false, detached=false, wrong=false;
+        var ctx=new OfflineAudioContext(1,1,8000), a=new ArrayBuffer(3), v=new Uint8Array(8);
+        let failure;
+        const first=ctx.decodeAudioData(a, null, e=>failure=e);
+        first.catch(e=>invalid=e===failure && e instanceof DOMException && e.name==='EncodingError');
+        let sync=false;
+        ctx.decodeAudioData(a,null,e=>sync=e.name==='DataCloneError').catch(e=>detached=e.name==='DataCloneError');
+        ctx.decodeAudioData(v).catch(e=>wrong=e instanceof TypeError && v.byteLength===8);
+        done=sync && first instanceof Promise && a.byteLength===0 && !failure;
+        """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "done && invalid && detached && wrong")? == js.TRUE
+}
