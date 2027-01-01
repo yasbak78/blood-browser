@@ -181,14 +181,31 @@ priv fn note_local(mut f: Front, at: u64, url: str) needs { std.sys.Poll, Sys, s
         f.targets[t].from_origin = f.targets[t].at_origin.clone()
         move_grants(mut f, t, origin_of(url))
     }
-    if url == "about:blank" { f.targets[t].local_at = .None; lend_locals(f, t); return }
+    if url == "about:blank" { f.targets[t].local_at = .None; f.targets[t].locals_open = false; lend_locals(f, t); return }
     let site = local_site(url)
     f.targets[t].local_at = local_site(url)
     if site is .Some(s) && !f.targets[t].locals.any({ x => x.0 == s.0 && x.1 == s.1 }) { f.targets[t].locals.push((s.0.clone(), s.1)) }
     f.targets[t].locals_open = false
-    if f.targets[t].pid <= 0 { f.targets[t].locals_open = site.is_some(); return }
+    if f.targets[t].pid <= 0 { return }
     let _ = Sys.win_net_drop(f.targets[t].pid)
-    if site is .Some(s) { let _ = Sys.win_net_allow(f.targets[t].pid, s.0, s.1.to_i32()) }
+    if site is .Some(s) { let _ = Sys.win_net_offer(f.targets[t].pid, s.0, s.1.to_i32(), 1) }
+    lend_proxies(f, t)
+    lend_grants(f, t)
+}
+
+/// The client goes through the history. The entry may be a local page it opened earlier, and only the page
+/// process knows which, so the browser's relay gives it the first one it asks for and no other.
+priv fn offer_locals(mut f: Front, t: u64) needs { Sys } {
+    if !(std.os.target() is .Windows) { return }
+    f.targets[t].locals_open = true
+    if f.targets[t].pid <= 0 { return }
+    for s in f.targets[t].locals { let _ = Sys.win_net_offer(f.targets[t].pid, s.0, s.1.to_i32(), 0) }
+}
+
+/// What the client allowed besides has changed. The page keeps its own address.
+priv fn lend_again(f: Front, t: u64) needs { Sys } {
+    if !(std.os.target() is .Windows) || f.targets[t].pid <= 0 { return }
+    let _ = Sys.win_net_trim(f.targets[t].pid)
     lend_proxies(f, t)
     lend_grants(f, t)
 }
@@ -199,9 +216,9 @@ priv fn lend_locals(f: Front, t: u64) needs { Sys } {
     let _ = Sys.win_net_drop(f.targets[t].pid)
     lend_proxies(f, t)
     lend_grants(f, t)
-    if f.targets[t].local_at is .Some(s) { let _ = Sys.win_net_allow(f.targets[t].pid, s.0, s.1.to_i32()) }
+    if f.targets[t].local_at is .Some(s) { let _ = Sys.win_net_offer(f.targets[t].pid, s.0, s.1.to_i32(), 1) }
     if !f.targets[t].locals_open { return }
-    for s in f.targets[t].locals { let _ = Sys.win_net_allow(f.targets[t].pid, s.0, s.1.to_i32()) }
+    for s in f.targets[t].locals { let _ = Sys.win_net_offer(f.targets[t].pid, s.0, s.1.to_i32(), 0) }
 }
 
 /// The page is at `origin` from now on: what its client allowed another origin ends.
@@ -232,7 +249,7 @@ priv fn note_arrival(mut f: Front, t: u64, url: str) needs { std.sys.Poll, Sys, 
     if origin == f.targets[t].at_origin { return }
     let had = f.targets[t].local_grants.len()
     move_grants(mut f, t, origin)
-    if f.targets[t].local_grants.len() != had { lend_locals(f, t) }
+    if f.targets[t].local_grants.len() != had { lend_again(f, t) }
 }
 
 /// `Blood.allowLocalAddress`: the page at `origin`, and no other, may use one more local host and port until it
@@ -265,7 +282,7 @@ priv fn own_address(g: net.LocalGrant) -> bool {
 priv fn end_grants(mut f: Front, t: u64) needs { std.sys.Poll, Sys, std.sys.Net } {
     if f.targets[t].local_grants.is_empty() { return }
     move_grants(mut f, t, "")
-    lend_locals(f, t)
+    lend_again(f, t)
 }
 
 priv fn local_grant(origin: str, name: str, port: f64) -> net.LocalGrant fails { CdpError } {

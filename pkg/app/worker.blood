@@ -42,6 +42,10 @@ pub shareable extern service Sys {
     @target(os: "windows")
     fn win_net_allow(pid: i32, host: [u8], port: i32) -> i32 = "blood_windows_net_allow";
     @target(os: "windows")
+    fn win_net_offer(pid: i32, host: [u8], port: i32, own: i32) -> i32 = "blood_windows_net_offer";
+    @target(os: "windows")
+    fn win_net_trim(pid: i32) -> i32 = "blood_windows_net_trim";
+    @target(os: "windows")
     fn win_net_drop(pid: i32) -> i32 = "blood_windows_net_drop";
     @target(os: "windows")
     fn win_net_ports(ports: [u16]) -> i32 = "blood_windows_net_ports";

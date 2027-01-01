@@ -60,7 +60,8 @@ priv struct Context {
 priv struct Target {
     /// Local files and folders the client named, which a confined page may read.
     grants: Vec<FileGrant> = []
-    /// Local addresses the client opened in this target, and whether its page may use them now.
+    /// Local addresses the client opened in this target, and whether it went through the history since: the
+    /// page may use one of them then.
     locals: Vec<(str, u16)> = []
     locals_open: bool = false
     /// The one of them that the client opened last, while it has not gone elsewhere.

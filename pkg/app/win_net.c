@@ -40,7 +40,9 @@ typedef struct bn_request {
 } bn_request;
 
 // where: what the name led to first, 1 this PC, 2 another device, 0 not used yet.
-typedef struct bn_allow { char host[256]; int port; int where; } bn_allow;
+// kind: 0 a proxy or a further address the client allowed, 1 offered, 2 the page's own. Of the offered ones the
+// page gets the first it uses, in place of its own; the rest are gone then.
+typedef struct bn_allow { char host[256]; int port; int where; int kind; } bn_allow;
 typedef struct bn_page bn_page;
 struct bn_page {
     unsigned owner; // in the relay; never used twice, unlike a process id
@@ -435,6 +437,16 @@ static int page_rule(void *ctx, unsigned owner, const char *name, int port, cons
         ok = a->where == where;
         break;
     }
+    if (ok && p->allows[i].kind == 1) {
+        bn_allow own = p->allows[i];
+        int k, kept = 0;
+        for (k = 0; k < p->nallow; ++k)
+            if (!p->allows[k].kind)
+                p->allows[kept++] = p->allows[k];
+        own.kind = 2;
+        p->allows[kept++] = own;
+        p->nallow = kept;
+    }
     ReleaseSRWLockExclusive(&p->lock);
     return ok ? 2 : 0;
 }
@@ -575,8 +587,7 @@ int blood_windows_net_serve(HANDLE process, DWORD pid, HANDLE request_read, unsi
     return 1;
 }
 
-// The client opened this local address in the page.
-int blood_windows_net_allow(int pid, const unsigned char *host, size_t len, int port)
+static int net_add(int pid, const unsigned char *host, size_t len, int port, int kind)
 {
     bn_page *pg;
     int i, n;
@@ -598,6 +609,8 @@ int blood_windows_net_allow(int pid, const unsigned char *host, size_t len, int 
         if (pg->allows[i].port == port &&
             host_same((const char *)host, (size_t)n,
                       pg->allows[i].host, strlen(pg->allows[i].host))) {
+            if (kind == 2)
+                pg->allows[i].kind = 2;
             ReleaseSRWLockExclusive(&pg->lock);
             ReleaseSRWLockExclusive(&g_pages_lock);
             return 1;
@@ -618,11 +631,46 @@ int blood_windows_net_allow(int pid, const unsigned char *host, size_t len, int 
         pg->allows[pg->nallow].host[n] = 0;
         pg->allows[pg->nallow].port = port;
         pg->allows[pg->nallow].where = 0;
+        pg->allows[pg->nallow].kind = kind;
         pg->nallow++;
     }
     ReleaseSRWLockExclusive(&pg->lock);
     ReleaseSRWLockExclusive(&g_pages_lock);
     return 1;
+}
+
+// A proxy, or an address that the client allowed besides the page's own.
+int blood_windows_net_allow(int pid, const unsigned char *host, size_t len, int port)
+{
+    return net_add(pid, host, len, port, 0);
+}
+
+// A local address the client opened. own 1: the page is going there now. 0: it may be where the client goes in
+// the history; only the page knows, so it gets one of those offered.
+int blood_windows_net_offer(int pid, const unsigned char *host, size_t len, int port, int own)
+{
+    return net_add(pid, host, len, port, own ? 2 : 1);
+}
+
+// Forgets what was allowed besides the page's own address and the offered ones, and ends the page's connections
+// to local addresses.
+int blood_windows_net_trim(int pid)
+{
+    bn_page *pg;
+    int i, kept = 0;
+    AcquireSRWLockExclusive(&g_pages_lock);
+    pg = page_find_locked((DWORD)pid);
+    if (pg) {
+        AcquireSRWLockExclusive(&pg->lock);
+        for (i = 0; i < pg->nallow; ++i)
+            if (pg->allows[i].kind)
+                pg->allows[kept++] = pg->allows[i];
+        pg->nallow = kept;
+        ReleaseSRWLockExclusive(&pg->lock);
+        br_end(g_relay, pg->owner, 1);
+    }
+    ReleaseSRWLockExclusive(&g_pages_lock);
+    return pg != NULL;
 }
 
 // Forgets the local addresses of a page and ends its connections to them. The relay asks the rule and ends

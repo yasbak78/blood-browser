@@ -414,9 +414,7 @@ priv fn client_message(mut f: Front, peer: u64, move body: Vec<u8>) needs { std.
                 // Another frame that the client moves leaves the page where it is.
                 if j_str(v, "frameId") == "" || j_str(v, "frameId") == f.targets[t].id { note_local(mut f, t, j_str(v, "url")) }
             } else if method == "Page.navigateToHistoryEntry" {
-                // The entry may be a local page the client opened earlier.
-                f.targets[host_of(f, t)].locals_open = true
-                lend_locals(f, host_of(f, t))
+                offer_locals(mut f, host_of(f, t))
             }
         }
         to_page(mut f, t, FRAME_CDP, s, body)
