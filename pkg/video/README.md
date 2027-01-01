@@ -57,3 +57,22 @@ It generates local fixtures, uses a disposable home, and treats a paused
 process tree using 3% of a CPU core or more, or a post-close private byte
 increase above 24 MiB relative to a warm baseline, as a failure. These
 are regression thresholds, not measurements of the decoder.
+
+## Isolated VP8 timing
+
+Run `node tests/media/vp8-speed.mjs BLOOD_EXE` with ffmpeg on PATH.
+The script builds just this package in release mode. It creates one second
+of moving testsrc2 at 30 fps per resolution, with a single libvpx thread,
+one key frame, no lookahead and target rates of 400 kbit/s and 2 Mbit/s.
+One warm-up pass precedes two timed passes. Wall time includes decoding,
+filtering, RGBA conversion and allocation, excluding demux and painting.
+
+| Size | Timed frames | Mean ms | Median ms | p95 ms | Max ms | Over 33.33 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 320×240 | 60 | 2.09 | 2.08 | 2.64 | 2.99 | 0 |
+| 1280×720 | 60 | 22.76 | 22.73 | 29.75 | 32.26 | 0 |
+
+This Windows x64 sample with Blood v0.0.28 sustained 30 fps in the decoder
+at 720p. The mean corresponds to 43.94 fps. The slowest frame left about
+1.07 ms for the rest of the page. More complex clips and browser work can
+therefore miss the frame deadline even on this machine.
