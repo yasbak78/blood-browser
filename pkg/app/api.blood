@@ -25,12 +25,7 @@ priv fn check_ca_files(files: [str]) needs { std.sys.Fs } fails { ApiError } {
         // A page process has another current folder.
         if std.os.target() is .Windows && !(path.len() > 2 && path.byte(1) == ':') { fail bad("--ca-file needs a full path such as C:\\certs\\root.pem, not $path") }
         let pem = std.sys.Fs.read(path) catch { _ => fail bad("can't read the certificate file $path") }
-        let roots = tls.TrustStore.new()
-        let count: u64 = 0
-        for der in net.pem_certificates(pem) {
-            if (try roots.insert_der(der)).is_ok() { count += 1 }
-        }
-        if count == 0 { fail bad("there is no valid PEM certificate in $path") }
+        if net.usable_certificates(pem) == 0 { fail bad("there is no valid PEM certificate in $path") }
     }
 }
 

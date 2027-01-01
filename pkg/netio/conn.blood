@@ -435,6 +435,14 @@ pub fn Io.read_roots(io: Io) -> tls.TrustStore needs { std.sys.Fs, std.sys.TlsRo
     store
 }
 
+/// How many certificates in a PEM file can be trusted as roots.
+pub fn usable_certificates(pem: [u8]) -> u64 {
+    let roots = tls.TrustStore.new()
+    let count: u64 = 0
+    for der in pem_certificates(pem) { if (try roots.insert_der(der)).is_ok() { count += 1 } }
+    count
+}
+
 /// The certificates in a PEM file.
 pub fn pem_certificates(pem: [u8]) -> Vec<Vec<u8>> {
     let out: Vec<Vec<u8>> = []
