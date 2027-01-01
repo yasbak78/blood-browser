@@ -206,25 +206,22 @@ priv fn decode_blocks(b: [u8], key: bool, version: u32, h: Inter, mut state: Dec
     }
 }
 
-priv fn rgba(d: Vp8Decoder) -> Vec<u8> {
+priv fn rgba(d: Vp8Decoder, colour: Colour) -> Vec<u8> {
+    let matrix = conversion(colour.mode(d.height))
     let p: Vec<u8> = Vec.filled((d.width*d.height*4).to_u64(),0)
     for y in 0..d.height {
         for x in 0..d.width {
-            let l = 298*(d.y[y*d.y_stride+x].to_i32()-16)+128
             let c = (y>>1)*d.c_stride+(x>>1)
-            let u = d.cb[c].to_i32()-128
-            let v = d.cr[c].to_i32()-128
+            let (r,g,b) = rgb(matrix,d.y[y*d.y_stride+x],d.cb[c],d.cr[c])
             let i = (y*d.width+x)*4
-            p[i] = vp8_clip((l+409*v)>>8)
-            p[i+1] = vp8_clip((l-100*u-208*v)>>8)
-            p[i+2] = vp8_clip((l+516*u)>>8)
+            p[i] = r; p[i+1] = g; p[i+2] = b
             p[i+3] = 255
         }
     }
     p
 }
 
-pub fn Decoder.decode(mut state: Decoder, b: [u8], w: u32, h: u32) -> Vec<u8> fails { Error } {
+pub fn Decoder.decode(mut state: Decoder, b: [u8], w: u32, h: u32, colour: Colour = Colour {}) -> Vec<u8> fails { Error } {
     if !dimensions(w.to_u64(),h.to_u64()) { fail Error.Unsupported }
     let key = vp8_header(b,w,h)?
     let tag = le24(b,0)
@@ -236,7 +233,7 @@ pub fn Decoder.decode(mut state: Decoder, b: [u8], w: u32, h: u32) -> Vec<u8> fa
     } else if state.width != w || state.height != h { fail Error.Malformed }
     let header = frame_header(b,mut state,mut d,key)?
     decode_blocks(b,key,(tag>>1)&7,header,mut state,mut d)?
-    let pixels: Vec<u8> = if tag & 16 != 0 { rgba(d) } else { [] }
+    let pixels: Vec<u8> = if tag & 16 != 0 { rgba(d,colour) } else { [] }
     let slot: u32 = 0
     while slot == state.refs[1] || slot == state.refs[2] || slot == state.refs[3] { slot += 1 }
     state.slots[slot] = Planes { y: std.mem.take(mut d.y), u: std.mem.take(mut d.cb), v: std.mem.take(mut d.cr) }

@@ -62,7 +62,10 @@ priv fn avcc(b: [u8], stbl: Tag, mut t: Track) fails { Error } {
     if !dimensions(w,h) || (w|h)&1 != 0 { fail Error.Unsupported }
     t.width = w.to_u32()
     t.height = h.to_u32()
-    let c = child(b,Tag { id:0, at:entry.at+78, end:entry.end },b"avcC",7)?
+    let fields = Tag { id:0, at:entry.at+78, end:entry.end }
+    let colr = child(b,fields,b"colr",4,true)?
+    let fallback = if colr.id == 0 { Colour {} } else { mp4_colour(b[colr.at..colr.end])? }
+    let c = child(b,fields,b"avcC",7)?
     if c.end-c.at > 65536 || b[c.at] != 1 || !(b[c.at+1] is 66 | 77 | 100) { fail Error.Unsupported }
     t.nal_bytes = (b[c.at+4] & 3).to_u64()+1
     if t.nal_bytes == 3 { fail Error.Malformed }
@@ -78,7 +81,13 @@ priv fn avcc(b: [u8], stbl: Tag, mut t: Track) fails { Error } {
             p += 2
             if size == 0 || size > c.end-p || b[p]&159 != kind { fail Error.Malformed }
             validate_nal(b[p..p+size])?
-            if kind == 7 { check_sps(b[p..p+size],w,h)? }
+            if kind == 7 {
+                let colour = check_sps(b[p..p+size],w,h)?
+                if colour.matrix == 0 || colour.matrix == 2 { colour.matrix = fallback.matrix }
+                if colour.levels == 0 { colour.levels = fallback.levels }
+                if !t.config.is_empty() && colour != t.colour { fail Error.Unsupported }
+                t.colour = colour
+            }
             t.config.push_u32_be(1)
             t.config.push_bytes(b[p..p+size])
             p += size

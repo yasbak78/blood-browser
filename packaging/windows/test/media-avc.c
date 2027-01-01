@@ -24,7 +24,7 @@ static DWORD unit(const BYTE *data, DWORD n)
     return n;
 }
 
-HRESULT decode(const BYTE *bytes, DWORD size, char *out, size_t cap, const char **step)
+static HRESULT check_mode(const BYTE *bytes, DWORD size, char *out, size_t cap, const char **step, int mode)
 {
     *step = "availability";
     if (CMD(0,0) != 1 || blood_windows_avc(1,0,4096,4096,0,NULL,0,NULL,0) != -1) return E_FAIL;
@@ -32,7 +32,7 @@ HRESULT decode(const BYTE *bytes, DWORD size, char *out, size_t cap, const char 
     UINT32 w = red ? 96 : 320, h = red ? 64 : 240;
     if (red) { bytes += 4; size -= 4; }
     *step = "open";
-    int id = blood_windows_avc(1,0,w,h,0,NULL,0,NULL,0);
+    int id = blood_windows_avc(1,0,w,h,mode,NULL,0,NULL,0);
     if (id <= 0) return E_FAIL;
     *step = "bounds";
     if (blood_windows_avc(3,id,0,0,0,NULL,0,pixels,sizeof(pixels)-1) != -1) return E_FAIL;
@@ -60,7 +60,8 @@ HRESULT decode(const BYTE *bytes, DWORD size, char *out, size_t cap, const char 
             if (!r) break;
             *step = red ? "red" : "blue";
             BYTE *p = pixels + (16*w+16)*4;
-            if (p[red ? 2 : 0] > 20 || p[1] > 20 || p[red ? 0 : 2] < 230 || p[3] != 255) return E_FAIL;
+            static const BYTE blue[4][3] = {{0,0,255},{0,15,255},{16,15,239},{13,28,249}};
+            if (p[3] != 255 || (red ? (p[0] < 230 || p[1] > 20 || p[2] > 20) : memcmp(p,blue[mode],3))) return E_FAIL;
             ++frames;
         }
         if (sent < 0) break;
@@ -72,4 +73,15 @@ HRESULT decode(const BYTE *bytes, DWORD size, char *out, size_t cap, const char 
     if (fresh <= id || CMD(6,0) || CMD(5,fresh) != -1) return E_FAIL;
     sprintf_s(out,cap,"frames=%d rgba=%u,%u,%u,%u stale=denied teardown=ok",frames,pixels[0],pixels[1],pixels[2],pixels[3]);
     return frames == (red ? 12 : 10) ? S_OK : E_FAIL;
+}
+
+HRESULT decode(const BYTE *bytes, DWORD size, char *out, size_t cap, const char **step)
+{
+    if (size < 4 || memcmp(bytes, "RED1", 4)) {
+        for (int mode = 3; mode > 0; --mode) {
+            HRESULT hr = check_mode(bytes, size, out, cap, step, mode);
+            if (FAILED(hr)) return hr;
+        }
+    }
+    return check_mode(bytes, size, out, cap, step, 0);
 }

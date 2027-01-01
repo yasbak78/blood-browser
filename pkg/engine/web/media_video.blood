@@ -73,7 +73,7 @@ priv fn video_step(mut h: Host, i: u32, preload: bool = false) -> bool fails { v
     let count: u32 = 0
     while m.next < end && count < 4 && budget < 2_097_152 {
         let s = m.track.samples[m.next]
-        let px = m.decoder[0].decode(m.bytes[s.at..s.at+s.size], w, height)?
+        let px = m.decoder[0].decode(m.bytes[s.at..s.at+s.size], w, height, m.track.colour)?
         m.next += 1
         count += 1
         budget += w*height

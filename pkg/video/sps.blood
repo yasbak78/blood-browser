@@ -23,7 +23,7 @@ priv fn ue(mut r: Bits) -> u64 fails { Error } {
     (1u64<<n)-1 + bits(mut r,n)?
 }
 
-priv fn check_sps(b: [u8], w: u64, h: u64) fails { Error } {
+priv fn check_sps(b: [u8], w: u64, h: u64) -> Colour fails { Error } {
     if b.len() < 5 || b.len() > 4096 { fail Error.Malformed }
     let r = Bits {}
     for i in 1..b.len() {
@@ -66,4 +66,17 @@ priv fn check_sps(b: [u8], w: u64, h: u64) fails { Error } {
         bottom = ue(mut r)?*2
     }
     if right >= 16 || bottom >= 16 || w+right != width || h+bottom != height { fail Error.Malformed }
+    let c = Colour {}
+    if bits(mut r,1)? == 0 { return c }
+    if bits(mut r,1)? != 0 && bits(mut r,8)? == 255 { let _ = bits(mut r,32)? }
+    if bits(mut r,1)? != 0 { let _ = bits(mut r,1)? }
+    if bits(mut r,1)? != 0 {
+        let _ = bits(mut r,3)?
+        c.levels = bits(mut r,1)? + 1
+        if bits(mut r,1)? != 0 {
+            let _ = bits(mut r,16)?
+            c.matrix = bits(mut r,8)?
+        }
+    }
+    c
 }

@@ -9,6 +9,7 @@ pub enum Error { Malformed, Unsupported }
 pub struct Sample { pub at: u64, pub size: u64, pub time: f64, pub key: bool, pub invisible: bool = false, pub pts: i64 = 0 }
 
 pub struct Track {
+    pub colour: Colour = Colour {}
     pub width: u32 = 0
     pub height: u32 = 0
     pub duration: f64 = 0.0
@@ -87,6 +88,8 @@ priv fn track_entry(b: [u8], entry: Tag, mut m: Webm) fails { Error } {
     let h: u64 = 0
     let interval: u64 = 0
     let vp8 = false
+    let colour = Colour {}
+    let marked = false
     let seen: u32 = 0
     while p < entry.end {
         let t = tag(b, mut p, entry.end)?
@@ -103,6 +106,11 @@ priv fn track_entry(b: [u8], entry: Tag, mut m: Webm) fails { Error } {
                 let q = t.at
                 while q < t.end {
                     let dim = tag(b, mut q, t.end)?
+                    if dim.id == 0x55b0 {
+                        if marked { fail Error.Malformed }
+                        marked = true
+                        colour = webm_colour(b[dim.at..dim.end])?
+                    }
                     if dim.id == 0xb0 { if w != 0 { fail Error.Malformed }; w = integer(b,dim)? }
                     if dim.id == 0xba { if h != 0 { fail Error.Malformed }; h = integer(b,dim)? }
                 }
@@ -114,6 +122,7 @@ priv fn track_entry(b: [u8], entry: Tag, mut m: Webm) fails { Error } {
     if !vp8 || m.number != 0 || number == 0 || !dimensions(w,h) { fail Error.Unsupported }
     m.number = number
     m.interval = interval
+    m.track.colour = colour
     m.track.width = w.to_u32()
     m.track.height = h.to_u32()
 }

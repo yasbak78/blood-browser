@@ -23,7 +23,7 @@ static const CLSID h264 = {0x62ce7e72,0x4c71,0x4d20,{0xb1,0x5d,0x45,0x28,0x31,0x
 typedef struct {
     IMFTransform *d;
     UINT32 width, height, stride, rows, pending;
-    int id, draining;
+    int id, draining, colour;
 } Decoder;
 
 typedef struct {
@@ -141,7 +141,7 @@ fail:
     return 0;
 }
 
-static int open_decoder(UINT32 w, UINT32 h)
+static int open_decoder(UINT32 w, UINT32 h, int colour)
 {
     Decoder *s = NULL;
     IMFMediaType *t = NULL;
@@ -153,7 +153,7 @@ static int open_decoder(UINT32 w, UINT32 h)
         total += ((other->width+15)&~15u) * ((other->height+15)&~15u);
     }
     if (!s || total > MAX_PIXELS || !start()) return -1;
-    s->width = w; s->height = h;
+    s->width = w; s->height = h; s->colour = colour;
     CHECK(api.create(&h264, NULL, CLSCTX_INPROC_SERVER, &IID_IMFTransform, (void **)&s->d));
     CHECK(api.media(&t));
     CHECK(IMFMediaType_SetGUID(t, &MF_MT_MAJOR_TYPE, &MFMediaType_Video));
@@ -196,8 +196,16 @@ fail:
 
 static BYTE clip(int v) { return v < 0 ? 0 : v > 255 ? 255 : (BYTE)v; }
 
+typedef struct { int y, offset, rv, gu, gv, bu; } Matrix;
+// Same 14-bit coefficients and flag order as pkg/video/colour.blood.
+static const Matrix matrices[4] = {
+    {19077,16,26149,6419,13320,33050}, {19077,16,29372,3494,8731,34610},
+    {16384,0,22970,5638,11700,29032}, {16384,0,25802,3069,7670,30402}
+};
+
 static int receive(Decoder *s, BYTE *out, size_t capacity)
 {
+    const Matrix m = matrices[s->colour];
     MFT_OUTPUT_DATA_BUFFER b = {0};
     IMFMediaBuffer *buf = NULL;
     if (!out || capacity != (size_t)s->width*s->height*4) return -1;
@@ -226,10 +234,10 @@ static int receive(Decoder *s, BYTE *out, size_t capacity)
             const BYTE *line = p + y*s->stride;
             const BYTE *uv = p + (s->rows + y/2)*s->stride;
             for (UINT32 x = 0; x < s->width; ++x) {
-                int c = 298*(line[x]-16)+128, u = uv[x & ~1u]-128, v = uv[x | 1u]-128;
-                *out++ = clip((c + 409*v) >> 8);
-                *out++ = clip((c - 100*u - 208*v) >> 8);
-                *out++ = clip((c + 516*u) >> 8);
+                int c = m.y*(line[x]-m.offset)+8192, u = uv[x & ~1u]-128, v = uv[x | 1u]-128;
+                *out++ = clip((c + m.rv*v) >> 14);
+                *out++ = clip((c - m.gu*u - m.gv*v) >> 14);
+                *out++ = clip((c + m.bu*u) >> 14);
                 *out++ = 255;
             }
         }
@@ -255,7 +263,8 @@ int blood_windows_avc(int op, int id, UINT32 w, UINT32 h, LONGLONG pts,
         FreeLibrary(lib);
         return 1;
     }
-    if (op == 1) return open_decoder(w, h);
+    // Open uses the timestamp slot for the matrix (bit 0) and full range (bit 1).
+    if (op == 1) return pts >= 0 && pts < 4 ? open_decoder(w, h, (int)pts) : -1;
     if (op == 6) {
         for (int i = 0; i < MAX_DECODERS; ++i) if (api.slots[i].d) release(&api.slots[i]);
         return 0;
