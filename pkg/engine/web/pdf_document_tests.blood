@@ -1,0 +1,89 @@
+namespace web
+
+priv fn pdf_test_head(url: str, mime: str, attachment: bool = false) -> net.Head {
+    let fields = [net.Header { name: "content-type", value: base.own(mime) }]
+    if attachment { fields.push(net.Header { name: "content-disposition", value: "Attachment; filename=test.pdf" }) }
+    net.Head { status: 200, status_text: "OK", url: base.own(url), redirected: true, headers: move fields, protocol: "h2" }
+}
+
+priv fn pdf_test_start(mut h: Host, mime: str, attachment: bool = false) -> net.ReqId {
+    h.o.scripts = true
+    h.io.tap.mode = .Hold
+    h.navigate("https://host.test/start", "")
+    let id = h.io.tap.held[0].0
+    assert h.io.withhold(id)
+    h.on_event(.Head { id, head: pdf_test_head("https://files.test/end.pdf", mime, attachment) })
+    id
+}
+
+test "PDF: route by response type and respect attachment and explicit text" {
+    let h = Host.offline()?
+    defer h.close()
+    let id = pdf_test_start(mut h, "Application/PDF; charset=binary")
+    assert h.view.shape is .Pdf && h.view.opaque_origin && h.doc.url == "https://files.test/end.pdf"
+    h.on_event(.Done { id, bytes: std.bytes.of_str("%PDF-1.7\n%%EOF\n") })
+    assert h.view.self_made && h.view.phase is .Interactive && !h.view.body.is_empty()
+    assert !h.view.csp.is_empty() && h.view.no_popups && h.view.no_forms
+    let file = Host.offline()?
+    defer file.close()
+    let _ = pdf_test_start(mut file, "application/pdf", true)
+    assert file.view.phase is .Failed && !(file.view.shape is .Pdf)
+    let text = Host.offline()?
+    defer text.close()
+    let tid = pdf_test_start(mut text, "text/plain")
+    text.on_event(.Done { id: tid, bytes: std.bytes.of_str("%PDF-1.7\n%%EOF") })
+    assert text.view.shape is .Text && !text.view.opaque_origin
+}
+
+test "PDF: damaged, truncated and oversized input never reaches the viewer" {
+    assert pdf_fits(104857599, 1) && !pdf_fits(104857600, 1) && !pdf_fits(0, 104857601)
+    for body in ["<script>alert(1)</script>%%EOF", "%PDF-1.7\ntruncated", ""] {
+        let h = Host.offline()?
+        defer h.close()
+        let id = pdf_test_start(mut h, "application/pdf")
+        h.on_event(.Done { id, bytes: std.bytes.of_str(body) })
+        assert h.view.phase is .Failed && h.view.body.is_empty()
+    }
+    let cut = Host.offline()?
+    defer cut.close()
+    let id = pdf_test_start(mut cut, "application/pdf")
+    cut.on_event(.Data { id, bytes: std.bytes.of_str("%PDF-1.7\n%%EOF") })
+    cut.on_event(.Failed { id, kind: .Connect, message: "cut short" })
+    assert cut.view.phase is .Failed && cut.view.body.is_empty()
+}
+
+test "PDF: each embedded document has a separate principal and navigation retires it" {
+    let h = Host.offline()?
+    defer h.close()
+    h.o.scripts = true
+    h.io.tap.mode = .Hold
+    h.set_content("<embed type='application/pdf' src='/a'><iframe sandbox='allow-scripts allow-same-origin' src='/b'></iframe>", "https://host.test/")
+    assert h.documents() == 3 && h.io.tap.held.len() == 2
+    for i in [1u32, 2] {
+        let id = h.io.tap.held[0].0
+        assert h.io.withhold(id)
+        h.on_event(.Head { id, head: pdf_test_head("https://host.test/redirect.pdf", "application/pdf") })
+        h.on_event(.Done { id, bytes: std.bytes.of_str("%PDF-1.7\n%%EOF") })
+        assert frame_view(h, i).shape is .Pdf && frame_view(h, i).opaque_origin
+        assert !frame_access(h, 0, i) && !frame_access(h, i, 0)
+    }
+    assert !frame_access(h, 1, 2) && !frame_access(h, 2, 1)
+    let owner = frame_view(h, 2).owner
+    retire_frame(mut h, owner)
+    assert frame_view(h, 2).retired && frame_view(h, 2).body.is_empty()
+    assert !frame_view(h, 1).retired && !frame_view(h, 1).body.is_empty()
+}
+
+test "PDF: sandbox without scripts does not acquire a viewer script" {
+    let h = Host.offline()?
+    defer h.close()
+    h.o.scripts = true
+    h.io.tap.mode = .Hold
+    h.set_content("<iframe sandbox src='/p'></iframe>", "https://host.test/")
+    let id = h.io.tap.held[0].0
+    assert h.io.withhold(id)
+    h.on_event(.Head { id, head: pdf_test_head("https://files.test/p", "application/pdf") })
+    h.on_event(.Done { id, bytes: std.bytes.of_str("%PDF-1.7\n%%EOF") })
+    assert frame_view(h, 1).sandbox_scripts && frame_view(h, 1).body.is_empty()
+}
+

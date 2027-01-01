@@ -1,0 +1,40 @@
+import { readFileSync } from 'node:fs'
+import * as z from 'node:zlib'
+
+const packed = readFileSync(new URL('../../pkg/engine/web/pdf_assets.blood', import.meta.url),'utf8')
+export function asset(name) {
+  const marker = '"' + name + '" => "'
+  const start = packed.indexOf(marker)
+  if (start < 0) throw Error(name)
+  const i = start + marker.length
+  return z.inflateSync(Buffer.from(packed.slice(i,packed.indexOf('"',i)),'base64'))
+}
+export const files = new Map()
+for (const name of ['blank','sample']) files.set('/'+name+'.pdf',Buffer.from(benchmark(name==='blank')))
+function benchmark(blank){
+ const ops=blank?'1 1 1 rg 0 0 500 400 re f':'0 0.8 0.2 rg 0 0 250 400 re f\n0.8 0 0.8 rg 250 0 250 400 re f'
+ const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 400] /Resources <<>> /Contents 4 0 R >>','<< /Length '+ops.length+' >>\nstream\n'+ops+'\nendstream']
+ let s='%PDF-1.4\n',table='xref\n0 5\n0000000000 65535 f \n'
+ objects.forEach((o,i)=>{table+=String(s.length).padStart(10,'0')+' 00000 n \n';s+=i+1+' 0 obj\n'+o+'\nendobj\n'})
+ return s+table+'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n'+s.length+'\n%%EOF\n'
+}
+
+const zip=(props,data)=>{const b=z.deflateSync(data);return "<< "+props+" /Filter /FlateDecode /Length "+b.length+" >>\nstream\n"+b.toString("latin1")+"\nendstream"}
+function pdf(name,ops,resources="",other=[]){
+ const rows=["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Count "+ops.length+" /Kids ["+ops.map((_,i)=> (3+i*2)+" 0 R").join(" ")+"] >>"]
+ for(const x of ops)rows.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 400] /Resources << "+resources+" >> /Contents "+(rows.length+2)+" 0 R >>",zip("",Buffer.from(x)))
+ rows.push(...other)
+ let s="%PDF-1.7\n%\xCA\xFE\xDE\xAD\n",xref="xref\n0 "+(rows.length+1)+"\n0000000000 65535 f \n"
+ rows.forEach((x,i)=>{xref+=String(s.length).padStart(10,"0")+" 00000 n \n";s+=(i+1)+" 0 obj\n"+x+"\nendobj\n"})
+ files.set("/"+name+".pdf",Buffer.from(s+xref+"trailer\n<< /Root 1 0 R /Size "+(rows.length+1)+" >>\nstartxref\n"+s.length+"\n%%EOF\n","latin1"))
+}
+const t=asset("standard_fonts/LiberationSans-Regular.ttf")
+const tab={};for(let i=12;i<12+16*t.readUInt16BE(4);i+=16)tab[t.toString("ascii",i,i+4)]=t.readUInt32BE(i+8)
+const w=Array.from({length:95},(_,i)=>Math.round(1000*t.readUInt16BE(tab.hmtx+4*(3+i))/t.readUInt16BE(tab.head+18)))
+
+pdf("text",["BT /F1 52 Tf 32 248 Td (Reading PDF) Tj 0 -85 Td /F1 33 Tf (Aa Bb 12345 xyz) Tj ET"],"/Font << /F1 5 0 R >>",["<< /Type /Font /Subtype /TrueType /BaseFont /LiberationSans /FirstChar 32 /LastChar 126 /Widths ["+w.join(" ")+"] /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R >>","<< /Type /FontDescriptor /FontName /LiberationSans /Flags 32 /FontBBox [-544 -303 1302 980] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 688 /StemV 80 /FontFile2 7 0 R >>",zip("/Length1 "+t.length,t)])
+const buf=Buffer.alloc(200*160*3)
+for(let i=0;i<32000;i++)buf.set([[255,32,32],[32,64,255],[255,192,0],[0,160,160]][+(i%200>=100)+2*(i>=16000)],i*3)
+pdf("image",["q 400 0 0 320 50 40 cm /Im Do Q"],"/XObject << /Im 5 0 R >>",[zip("/Type /XObject /Subtype /Image /Width 200 /Height 160 /BitsPerComponent 8 /ColorSpace /DeviceRGB",buf)])
+pdf("twenty",Array.from({length:20},(_,i)=>"0.1 0.3 0.9 rg 20 50 "+(20*(i+1))+" 300 re f"))
+
