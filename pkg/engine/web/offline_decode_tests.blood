@@ -1,13 +1,16 @@
 namespace web
 
 test "decodeAudioData is a native offline context method" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     install_bindings(mut rt, false)
     assert win_eval(mut rt, "typeof new OfflineAudioContext(1,4,8000).decodeAudioData === 'function'")? == js.TRUE
+    }
 }
 
 test "decodeAudioData detaches PCM16 WAV and preserves stereo across collection" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     install_bindings(mut rt, false)
@@ -37,9 +40,11 @@ test "decodeAudioData detaches PCM16 WAV and preserves stereo across collection"
     rt.collect()
     rt.run_jobs()?
     assert win_eval(mut rt, "result && events.join()==='0,callback,then'")? == js.TRUE
+    }
 }
 
 test "decodeAudioData rejects bad input without throwing or consuming a view" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     install_bindings(mut rt, false)
@@ -56,4 +61,5 @@ test "decodeAudioData rejects bad input without throwing or consuming a view" {
         """)?
     rt.run_jobs()?
     assert win_eval(mut rt, "done && invalid && detached && wrong")? == js.TRUE
+    }
 }
