@@ -429,7 +429,7 @@ priv fn enter_directly(mut rt: Runtime, f: Value, this: Value, args: [Value], ro
 
 /// An open call has to consume its permission for collection in apply.
 @inline
-priv fn closed_call(rt: Runtime) -> bool { !rt.open }
+pub fn closed_call(rt: Runtime) -> bool { !rt.open }
 
 /// The same resource boundary for a call through apply and a projected
 /// native getter. Empty fuel means poll and refuel, not necessarily fail.

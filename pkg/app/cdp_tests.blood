@@ -714,7 +714,7 @@ test "callFunctionOn collects evaluated code without losing the receiver or argu
         on: .Plain(std.json.Value.parse("{\"y\":4}")?), known: .None, args: move args
     }
     assert run_code(mut rt, call, mut made)? == js.Value.int(7)
-    assert rt.no_gc == 1 && rt.frames.is_empty() && !rt.open
+    assert rt.no_gc == 1 && rt.frames.is_empty() && js.closed_call(rt)
     assert rt.units.len() < 10 && rt.gc_due
     rt.no_gc = 0
     rt.tidy()
