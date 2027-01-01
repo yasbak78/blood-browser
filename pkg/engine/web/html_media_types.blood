@@ -4,7 +4,7 @@ namespace web
 pub fn HTMLMediaElement_can_play_type(t: str) -> str {
     let semi = t.find(";") ?? t.len()
     let kind = t[..semi].trim().lower()
-    if !(kind is "audio/wav" | "audio/x-wav" | "audio/wave") { return "" }
+    if kind != "video/webm" && !(kind is "audio/wav" | "audio/x-wav" | "audio/wave") { return "" }
     let answer = "maybe"
     let params = base.own(t[semi..])
     for param in params.split(";") {
@@ -12,7 +12,9 @@ pub fn HTMLMediaElement_can_play_type(t: str) -> str {
         if param[..eq].trim().lower() != "codecs" { continue }
         if eq == param.len() || answer != "maybe" { return "" }
         let v = param[eq+1..].trim()
-        if !(v is "1" | "\"1\"") { return "" }
+        if kind == "video/webm" {
+            if !(v is "vp8" | "\"vp8\"" | "vp8.0" | "\"vp8.0\"") { return "" }
+        } else if !(v is "1" | "\"1\"") { return "" }
         answer = "probably"
     }
     answer

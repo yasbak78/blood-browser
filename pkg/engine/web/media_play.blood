@@ -22,6 +22,10 @@ priv fn media_sync(mut h: Host, i: u32) {
     let duration = h.html_api.media[i].duration
     let t = h.page_now()
     if h.html_api.media[i].clock.advance(t, duration, repeat, hidden) {
+        if !h.html_api.media[i].movie.bytes.is_empty() {
+            h.html_api.media[i].finish_pending = true
+            return
+        }
         queue_media(mut h, i, "timeupdate")
         queue_media(mut h, i, "pause")
         queue_media(mut h, i, "ended")
@@ -52,13 +56,37 @@ priv fn media_tick(mut rt: js.Runtime, i: u32) needs { jsjit.RunGenerated } {
     if i >= rt.host.html_api.media.len() { return }
     let n = rt.host.html_api.media[i].node
     if rt.host.html_api.media_ix.lookup(html_key(rt.host, n)) != .Some(i) { return }
+    media_sync(mut rt.host, i)
+    if !rt.host.html_api.media[i].movie.bytes.is_empty() {
+        match try video_step(mut rt.host, i) {
+            .Ok(false) => { media_alarm(mut rt.host, i, 1); return }
+            .Err(_) => {
+                video_clear(mut rt.host, i)
+                rt.host.html_api.media[i].duration = std.f64.NAN
+                rt.host.html_api.media[i].failure = 3
+                rt.host.html_api.media[i].network = 3
+                rt.host.html_api.media[i].clock.paused = true
+                rt.host.html_api.media[i].finish_pending = false
+                rt.host.html_api.media[i].seeking = false
+                queue_media(mut rt.host, i, "error")
+                settle_media(mut rt, i, false)
+                return
+            }
+            _ => {}
+        }
+    }
+    if rt.host.html_api.media[i].finish_pending {
+        rt.host.html_api.media[i].finish_pending = false
+        queue_media(mut rt.host, i, "timeupdate")
+        queue_media(mut rt.host, i, "pause")
+        queue_media(mut rt.host, i, "ended")
+    }
     if rt.host.html_api.media[i].seeking {
         rt.host.html_api.media[i].seeking = false
         queue_media(mut rt.host, i, "timeupdate")
         queue_media(mut rt.host, i, "seeked")
     }
     settle_media(mut rt, i, false)
-    media_sync(mut rt.host, i)
     if rt.host.html_api.media[i].clock.paused || rt.host.html_api.media[i].network != 1 { return }
     let t = rt.host.page_now()
     let hidden = rt.host.view.hidden || rt.host.out_of_sight()
@@ -68,6 +96,11 @@ priv fn media_tick(mut rt: js.Runtime, i: u32) needs { jsjit.RunGenerated } {
     }
     let left = rt.host.html_api.media[i].duration - rt.host.html_api.media[i].clock.position
     let ms = left * 1000.0 / rt.host.html_api.media[i].clock.rate
+    let m: view Movie = rt.host.html_api.media[i].movie
+    if m.next < m.track.samples.len() {
+        let next = (m.track.samples[m.next].time - rt.host.html_api.media[i].clock.position) * 1000.0 / rt.host.html_api.media[i].clock.rate
+        ms = std.num.min(ms, std.num.max(next, rt.host.o.frame_ns.to_f64() / 1e6))
+    }
     let delay = if hidden { 1000 } else { std.num.max(1.0, std.num.min(ms.ceil(), 250.0)).to_u32() }
     media_alarm(mut rt.host, i, delay)
 }
@@ -98,6 +131,7 @@ pub fn HTMLMediaElement_play(mut rt: js.Runtime, this: base.NodeId) -> js.Value 
     media_sync(mut rt.host, i)
     if rt.host.html_api.media[i].clock.paused {
         let t = rt.host.page_now()
+        rt.host.html_api.media[i].finish_pending = false
         rt.host.html_api.media[i].clock.start(t)
         rt.host.html_api.media[i].notified = t
         queue_media(mut rt.host, i, "play")

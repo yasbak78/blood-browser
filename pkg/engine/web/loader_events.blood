@@ -313,6 +313,13 @@ priv fn on_done(mut h: Host, move p: Pending, move bytes: Vec<u8>) {
         }
         .Script(ix) => script_response(mut h, ix, status, kind, bytes, p.head)
         .Media { ix, generation } => {
+            if status >= 200 && status < 300 && essence(kind) == "video/webm" {
+                let origin = frame_origin(h, h.at)
+                let opaque = !(p.head is .Some(hd) && !hd.opaque && !hd.corp_blocked &&
+                    (hd.cors || hd.url.starts_with("data:") || origin != "null" && fetch_origin(hd.url) == origin))
+                video_arrived(mut h, ix, generation, move bytes, opaque)
+                return
+            }
             let wav = status >= 200 && status < 300 && (essence(kind) is "audio/wav" | "audio/x-wav" | "audio/wave")
             media_arrived(mut h, ix, generation, if wav { .Some(move bytes) } else { .None })
         }

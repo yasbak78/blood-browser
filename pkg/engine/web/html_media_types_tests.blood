@@ -1,7 +1,8 @@
 namespace web
 
 test "only playable media formats are advertised" {
-    for (t, want) in [("", ""), ("video/mp4", ""), ("video/webm", ""), ("audio/mpeg", ""),
+    for (t, want) in [("", ""), ("video/mp4", ""), ("video/webm", "maybe"), ("video/webm; codecs=\"vp8\"", "probably"),
+        ("video/webm; codecs=\"vp8,opus\"", ""), ("video/webm; codecs=vp9", ""), ("audio/mpeg", ""),
         ("audio/wav", "maybe"), ("AUDIO/X-WAV; codecs=\"1\"", "probably"), ("audio/wave", "maybe"),
         ("audio/wav;codecs=3", ""), ("audio/wav; codecs=\"1, opus\"", ""), ("audio/wav;codecs=1.0", "")] {
         assert HTMLMediaElement_can_play_type(t) == want

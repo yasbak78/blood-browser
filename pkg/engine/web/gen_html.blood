@@ -1872,13 +1872,13 @@ priv fn call_html_block_4(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             1141 => html_1141(mut rt, a)?
             // HTMLVideoElement.videoWidth
             1146 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_VIDEO_ELEMENT, web.CLS_HTML_VIDEO_ELEMENT)?
-                rt.ret = web.bind.uint(web.HTMLVideoElement_video_width())
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_VIDEO_ELEMENT, web.CLS_HTML_VIDEO_ELEMENT)?
+                rt.ret = web.bind.uint(web.HTMLVideoElement_video_width(mut rt, this))
             }
             // HTMLVideoElement.videoHeight
             1148 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_VIDEO_ELEMENT, web.CLS_HTML_VIDEO_ELEMENT)?
-                rt.ret = web.bind.uint(web.HTMLVideoElement_video_height())
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_VIDEO_ELEMENT, web.CLS_HTML_VIDEO_ELEMENT)?
+                rt.ret = web.bind.uint(web.HTMLVideoElement_video_height(mut rt, this))
             }
             // HTMLVideoElement.getVideoPlaybackQuality
             1154 => {

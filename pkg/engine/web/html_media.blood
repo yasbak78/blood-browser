@@ -1,4 +1,4 @@
-/// Explicit load() can read PCM WAV metadata without starting playback.
+/// Element resource selection and metadata. No audio device is opened.
 namespace web
 
 pub struct TimeRanges { pub until: f64 = 0.0 }
@@ -59,8 +59,14 @@ pub fn HTMLMediaElement_duration(mut rt: js.Runtime, this: base.NodeId) -> f64 {
 pub fn HTMLMediaElement_load(mut rt: js.Runtime, this: base.NodeId) {
     media_request(mut rt.host, this)
 }
-pub fn HTMLVideoElement_video_width() -> u32 { 0 }
-pub fn HTMLVideoElement_video_height() -> u32 { 0 }
+pub fn HTMLVideoElement_video_width(mut rt: js.Runtime, this: base.NodeId) -> u32 {
+    let i = media_ix(mut rt.host, this)
+    rt.host.html_api.media[i].movie.track.width
+}
+pub fn HTMLVideoElement_video_height(mut rt: js.Runtime, this: base.NodeId) -> u32 {
+    let i = media_ix(mut rt.host, this)
+    rt.host.html_api.media[i].movie.track.height
+}
 pub fn HTMLMediaElement_buffered(mut rt: js.Runtime, this: base.NodeId) -> Handle {
     let duration = HTMLMediaElement_duration(mut rt, this)
     add_time_ranges(mut rt, TimeRanges { until: if duration.is_finite() { duration } else { 0.0 } })
@@ -78,12 +84,15 @@ pub fn TimeRanges_end(mut rt: js.Runtime, this: Handle, i: u32) -> f64 needs { j
 }
 
 pub struct HtmlMedia {
+    pub movie: Movie = Movie {}
+    pub picture: u32 = std.u32.MAX
     pub volume: f64 = 1.0
     pub muted: bool = false
     pub pitch: bool = true
     pub clock: MediaClock = MediaClock {}
     pub allow_autoplay: bool = true
     pub seeking: bool = false
+    pub finish_pending: bool = false
     pub failure: u16 = 0
     pub notified: u64 = 0
     pub pending: Vec<(u64, js.Root)> = []
@@ -141,6 +150,7 @@ pub fn HTMLMediaElement_set_current_time(mut rt: js.Runtime, this: base.NodeId, 
     let i = media_ix(mut rt.host, this)
     let duration = rt.host.html_api.media[i].duration
     let now_ns = rt.host.page_now()
+    rt.host.html_api.media[i].finish_pending = false
     rt.host.html_api.media[i].clock.seek(value, duration, now_ns)
     if duration.is_finite() {
         if !rt.host.html_api.media[i].seeking { queue_media(mut rt.host, i, "seeking") }
@@ -345,10 +355,12 @@ pub fn pcm_wav_metadata(bytes: [u8]) -> Option<WavMetadata> {
 
 priv fn media_request(mut h: Host, n: base.NodeId) {
     let i = media_ix(mut h, n)
+    video_clear(mut h, i)
     h.cancel_callback(.MediaTick, i)
     h.cancel_callback(.MediaLoad, i)
     h.html_api.media[i].generation += 1
     let rate = h.html_api.media[i].default_rate
+    h.html_api.media[i].finish_pending = false
     h.html_api.media[i].clock = MediaClock { rate }
     h.html_api.media[i].allow_autoplay = true
     h.html_api.media[i].seeking = false
@@ -414,34 +426,40 @@ priv fn next_media_source(mut h: Host, i: u32, generation: u64) {
 
 priv fn media_arrived(mut h: Host, i: u32, generation: u64, bytes: Option<Vec<u8>>) {
     if i >= h.html_api.media.len() || h.html_api.media[i].generation != generation { return }
-    let n = h.html_api.media[i].node
     if bytes is .Some(data) && data.len() <= 32_000_000 && pcm_wav_metadata(data) is .Some(info) && info.frames != 0 {
-        h.html_api.media[i].failure = 0
-        h.html_api.media[i].duration = info.duration
-        h.html_api.media[i].network = 1
-        if h.o.scripts {
-            h.view.scripts.media_events.push((i, generation, n, "durationchange"))
-            h.view.scripts.media_events.push((i, generation, n, "loadedmetadata"))
-        }
-        h.html_api.media[i].candidates.clear()
-        queue_media(mut h, i, "loadeddata")
-        queue_media(mut h, i, "canplay")
-        queue_media(mut h, i, "canplaythrough")
-        let t = h.page_now()
-        let start = h.html_api.media[i].clock.position
-        h.html_api.media[i].clock.seek(start, info.duration, t)
-        if h.html_api.media[i].allow_autoplay && h.html_api.media[i].clock.paused && has_html(h.doc, n, "autoplay") {
-            h.html_api.media[i].clock.start(t)
-            queue_media(mut h, i, "play")
-        }
-        if !h.html_api.media[i].clock.paused {
-            queue_media(mut h, i, "playing")
-            media_alarm(mut h, i, 0)
-        }
+        media_ready(mut h, i, generation, info.duration)
     } else {
         if bytes.is_some() { h.html_api.media[i].failure = 3 }
         let source = h.html_api.media[i].candidate
         source_failed(mut h, i, generation, source)
         next_media_source(mut h, i, generation)
+    }
+}
+
+priv fn media_ready(mut h: Host, i: u32, generation: u64, duration: f64) {
+    let n = h.html_api.media[i].node
+    h.html_api.media[i].failure = 0
+    h.html_api.media[i].duration = duration
+    h.html_api.media[i].network = 1
+    if h.o.scripts {
+        h.view.scripts.media_events.push((i, generation, n, "durationchange"))
+        h.view.scripts.media_events.push((i, generation, n, "loadedmetadata"))
+    }
+    h.html_api.media[i].candidates.clear()
+    queue_media(mut h, i, "loadeddata")
+    queue_media(mut h, i, "canplay")
+    queue_media(mut h, i, "canplaythrough")
+    let t = h.page_now()
+    let start = h.html_api.media[i].clock.position
+    h.html_api.media[i].clock.seek(start, duration, t)
+    if h.html_api.media[i].allow_autoplay && h.html_api.media[i].clock.paused && has_html(h.doc, n, "autoplay") {
+        h.html_api.media[i].clock.start(t)
+        queue_media(mut h, i, "play")
+    }
+    if !h.html_api.media[i].clock.paused {
+        queue_media(mut h, i, "playing")
+        media_alarm(mut h, i, 0)
+    } else if start > 0.0 && !h.html_api.media[i].movie.bytes.is_empty() {
+        media_alarm(mut h, i, 0)
     }
 }

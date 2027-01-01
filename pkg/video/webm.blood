@@ -1,0 +1,210 @@
+/// Finite files only. All offsets refer to the original, immutable response.
+/// The reader descends a fixed number of levels and never allocates by a tag length.
+namespace video
+
+@derive(Eq, Show, Copy)
+pub enum Error { Malformed, Unsupported }
+
+@derive(Copy)
+pub struct Sample { pub at: u64, pub size: u64, pub time: f64, pub key: bool, pub invisible: bool = false }
+
+pub struct Track {
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub duration: f64 = 0.0
+    pub samples: Vec<Sample> = []
+}
+
+priv fn dimensions(w: u64, h: u64) -> bool {
+    w > 0 && h > 0 && w <= 4096 && h <= 4096 && w*h <= 2_097_152
+}
+
+priv fn require(b: [u8], at: u64, size: u64) fails { Error } {
+    if at > b.len() || size > b.len()-at { fail Error.Malformed }
+}
+
+priv fn le24(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | (b[at+1].to_u32()<<8) | (b[at+2].to_u32()<<16)
+}
+
+priv fn vp8_header(b: [u8], w: u32, h: u32) -> bool fails { Error } {
+    if b.len() < 4 || b.len() > 4_194_304 { fail Error.Malformed }
+    let tag = le24(b, 0)
+    let key = tag & 1 == 0
+    let offset: u64 = if key { 10 } else { 3 }
+    if (tag >> 1) & 7 > 3 || tag >> 5 == 0 || offset + (tag >> 5).to_u64() >= b.len() { fail Error.Malformed }
+    if key && (le24(b, 3) != 0x2a019d || std.bytes.load_u16_le(b, 6).to_u32() != w ||
+        std.bytes.load_u16_le(b, 8).to_u32() != h) { fail Error.Malformed }
+    key
+}
+
+@derive(Copy)
+priv struct Tag { id: u64, at: u64, end: u64 }
+
+priv fn vint(b: [u8], mut pos: u64, end: u64, id: bool) -> u64 fails { Error } {
+    if pos >= end || b[pos] == 0 { fail Error.Malformed }
+    let first = b[pos].to_u32()
+    let n = first.leading_zeros() - 23
+    if n.to_u64() > end-pos || id && n > 4 { fail Error.Malformed }
+    let v = (if id { first } else { first & (255 >> n) }).to_u64()
+    pos += 1
+    for _ in 1..n { v = (v << 8) | b[pos].to_u64(); pos += 1 }
+    if !id && v == (1u64 << (n*7))-1 { fail Error.Unsupported }
+    v
+}
+
+priv fn tag(b: [u8], mut pos: u64, end: u64) -> Tag fails { Error } {
+    let id = vint(b, mut pos, end, true)?
+    let size = vint(b, mut pos, end, false)?
+    if size > end-pos { fail Error.Malformed }
+    let at = pos
+    pos += size
+    Tag { id, at, end: pos }
+}
+
+priv fn integer(b: [u8], t: Tag) -> u64 fails { Error } {
+    if t.at == t.end || t.end-t.at > 8 { fail Error.Malformed }
+    let x: u64 = 0
+    for i in t.at..t.end { x = (x<<8) | b[i].to_u64() }
+    x
+}
+
+priv struct Webm {
+    scale: u64 = 1_000_000
+    duration: f64 = 0.0
+    interval: u64 = 0
+    number: u64 = 0
+    track: Track = Track {}
+}
+
+priv fn track_entry(b: [u8], entry: Tag, mut m: Webm) fails { Error } {
+    let p = entry.at
+    let number: u64 = 0
+    let kind: u64 = 0
+    let w: u64 = 0
+    let h: u64 = 0
+    let interval: u64 = 0
+    let vp8 = false
+    let seen: u32 = 0
+    while p < entry.end {
+        let t = tag(b, mut p, entry.end)?
+        let flag: u32 = match t.id { 0xd7 => 1, 0x83 => 2, 0x86 => 4, 0xe0 => 8, 0x23e383 => 16, _ => 0 }
+        if seen & flag != 0 { fail Error.Malformed }
+        seen |= flag
+        match t.id {
+            0xd7 => number = integer(b,t)?
+            0x83 => kind = integer(b,t)?
+            0x86 => vp8 = b[t.at..t.end] == b"V_VP8"
+            0x23e383 => interval = integer(b,t)?
+            0x6d80 => fail Error.Unsupported
+            0xe0 => {
+                let q = t.at
+                while q < t.end {
+                    let dim = tag(b, mut q, t.end)?
+                    if dim.id == 0xb0 { if w != 0 { fail Error.Malformed }; w = integer(b,dim)? }
+                    if dim.id == 0xba { if h != 0 { fail Error.Malformed }; h = integer(b,dim)? }
+                }
+            }
+            _ => {}
+        }
+    }
+    if kind != 1 { return }
+    if !vp8 || m.number != 0 || number == 0 || !dimensions(w,h) { fail Error.Unsupported }
+    m.number = number
+    m.interval = interval
+    m.track.width = w.to_u32()
+    m.track.height = h.to_u32()
+}
+
+priv fn block(b: [u8], t: Tag, epoch: u64, mut m: Webm) fails { Error } {
+    let p = t.at
+    let number = vint(b, mut p, t.end, false)?
+    if t.end-p < 4 { fail Error.Malformed }
+    if number != m.number { return }
+    if b[p+2] & 6 != 0 || m.track.samples.len() >= 65536 { fail Error.Unsupported }
+    let rel = std.bytes.load_u16_be(b,p).to_i16().to_i64()
+    if epoch > 0x10000000000 || epoch.to_i64()+rel < 0 { fail Error.Malformed }
+    let time = (epoch.to_i64()+rel).to_f64() * m.scale.to_f64() / 1e9
+    let at = p + 3
+    let key = vp8_header(b[at..t.end], m.track.width, m.track.height)?
+    if t.id == 0xa3 && (b[p+2] & 128 != 0) != key { fail Error.Malformed }
+    let n = m.track.samples.len()
+    if n == 0 && !key || n != 0 && m.track.samples[n-1].time > time || time > 86400.0 { fail Error.Malformed }
+    m.track.samples.push(Sample { at, size: t.end-at, time, key, invisible: b[p+2] & 8 != 0 || b[at] & 16 == 0 })
+}
+
+priv fn cluster(b: [u8], group: Tag, mut m: Webm) fails { Error } {
+    if m.number == 0 { fail Error.Malformed }
+    let p = group.at
+    let epoch: u64 = std.u64.MAX
+    while p < group.end {
+        let t = tag(b, mut p, group.end)?
+        if t.id == 0xe7 {
+            if epoch != std.u64.MAX { fail Error.Malformed }
+            epoch = integer(b,t)?
+        } else if t.id == 0xa3 { block(b,t,epoch,mut m)? }
+        else if t.id == 0xa0 {
+            let q = t.at
+            while q < t.end {
+                let child = tag(b, mut q, t.end)?
+                if child.id == 0xa1 { block(b,child,epoch,mut m)? }
+            }
+        }
+    }
+}
+
+pub fn webm(b: [u8]) -> Track fails { Error } {
+    if b.len() > 32_000_000 { fail Error.Unsupported }
+    let p: u64 = 0
+    let head = tag(b, mut p, b.len())?
+    if head.id != 0x1a45dfa3 { fail Error.Malformed }
+    let q = head.at
+    let doc = false
+    while q < head.end {
+        let t = tag(b, mut q, head.end)?
+        if t.id == 0x4282 { if doc || b[t.at..t.end] != b"webm" { fail Error.Unsupported }; doc = true }
+    }
+    let segment = tag(b, mut p, b.len())?
+    if !doc || segment.id != 0x18538067 || p != b.len() { fail Error.Malformed }
+    let m = Webm {}
+    p = segment.at
+    let info = false
+    while p < segment.end {
+        let t = tag(b, mut p, segment.end)?
+        q = t.at
+        if t.id == 0x1549a966 {
+            if info || !m.track.samples.is_empty() { fail Error.Malformed }
+            info = true
+            while q < t.end {
+                let v = tag(b, mut q, t.end)?
+                if v.id == 0x2ad7b1 {
+                    m.scale = integer(b,v)?
+                    if m.scale == 0 || m.scale > 1_000_000_000 { fail Error.Malformed }
+                }
+                if v.id == 0x4489 {
+                    let bits = integer(b,v)?
+                    m.duration = match v.end-v.at {
+                        4 => std.f32.from_bits(bits.to_u32()).to_f64()
+                        8 => std.f64.from_bits(bits)
+                        _ => fail Error.Malformed
+                    }
+                    if !m.duration.is_finite() || m.duration <= 0.0 { fail Error.Malformed }
+                }
+            }
+        } else if t.id == 0x1654ae6b {
+            while q < t.end {
+                let child = tag(b, mut q, t.end)?
+                if child.id == 0xae { track_entry(b,child,mut m)? }
+            }
+        } else if t.id == 0x1f43b675 { cluster(b,t,mut m)? }
+    }
+    let n = m.track.samples.len()
+    if n == 0 { fail Error.Malformed }
+    let last = m.track.samples[n-1].time
+    m.track.duration = if m.duration > 0.0 { m.duration * m.scale.to_f64() / 1e9 }
+        else if m.interval > 0 { last + m.interval.to_f64()/1e9 }
+        else if n >= 2 { last + (last - m.track.samples[n-2].time) } else { fail Error.Malformed }
+    if m.track.duration <= last || m.track.duration > 86400.0 { fail Error.Malformed }
+    let Webm { track, .. } = move m
+    move track
+}

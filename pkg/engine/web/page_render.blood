@@ -349,6 +349,7 @@ priv fn natural_sizes(h: Host) -> Map<u32, layout.Replaced> {
     }
     h.view.frames.for_each { node, _ => out.insert(node, layout.Replaced { w: 300.0, h: 150.0, ratio: 0.0 }) }
     cv_sizes(h, mut out)
+    video_sizes(h, mut out)
     out
 }
 
@@ -664,6 +665,7 @@ pub fn Host.prepare_pictures(mut h: Host, clip: base.Rect) {
     h.view.frame_pictures.for_each { node, at => shown.push((node, at)) }
     for i in 0..shown.len() { h.pictures.by_node.insert(shown[i].0, shown[i].1) }
     cv_pictures(mut h)
+    video_pictures(mut h)
     h.clock.mark("image map")
 }
 

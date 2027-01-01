@@ -1,0 +1,5 @@
+/// Bounded in-memory video demux and VP8 decoding. No OS access.
+Package {
+    name: "video"
+    caps: []
+}
