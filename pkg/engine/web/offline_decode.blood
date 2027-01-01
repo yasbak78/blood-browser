@@ -1,0 +1,75 @@
+/// Native PCM16 WAV decoding for the deterministic offline renderer.
+namespace web
+
+pub fn OfflineAudioContext_decode_audio_data(mut rt: js.Runtime, this: Handle, data: js.Value, success: js.Value, error: js.Value) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {
+    if rt.class_of(data) != js.CLASS_ARRAY_BUFFER || rt.hidden(data, 2) == js.TRUE || !rt.hidden(data, 1).is_undefined() {
+        fail rt.type_error("Expected a fixed ArrayBuffer")
+    }
+    if (!success.is_nullish() && !rt.is_callable(success)) || (!error.is_nullish() && !rt.is_callable(error)) {
+        fail rt.type_error("Expected a callback")
+    }
+    let p = rt.new_promise()
+    if rt.buffer_span(data).is_none() {
+        let e = dom_error(mut rt, "DataCloneError", "Audio data is already detached")
+        rt.reject(p, e.v)
+        if rt.is_callable(error) {
+            let _ = rt.call(error, js.UNDEFINED, [e.v]) catch { js.Throw { v } => { report_event_error(mut rt, v); js.UNDEFINED } }
+        }
+        return p
+    }
+    // Detach now, then let the platform task own the input and both callbacks.
+    let input = rt.transfer_array_buffer(data)?
+    let owner = wrap_offline_audio_context(mut rt, this)
+    win_job(mut rt, 36, [owner, p, input, success, error], 0)
+    p
+}
+
+priv fn decode_audio_task(mut rt: js.Runtime, f: js.Value) needs { jsjit.RunGenerated } fails { js.Throw } {
+    let ctx = Handle { ix: unwrap(rt, rt.hidden(f, 2)).ix }
+    let p = rt.hidden(f, 3)
+    let input = rt.hidden(f, 4)
+    let answer = try decode_pcm16(mut rt, ctx, input)
+    rt.detach_array_buffer(input)?
+    match answer {
+        .Ok(buffer) => {
+            let value = wrap_audio_buffer(mut rt, buffer)
+            let success = rt.hidden(f, 5)
+            rt.resolve(p, value)
+            if rt.is_callable(success) { let _ = rt.call(success, js.UNDEFINED, [value])? }
+        }
+        .Err(e) => {
+            let error = rt.hidden(f, 6)
+            rt.reject(p, e.v)
+            if rt.is_callable(error) { let _ = rt.call(error, js.UNDEFINED, [e.v])? }
+        }
+    }
+}
+
+priv fn decode_pcm16(mut rt: js.Runtime, ctx: Handle, input: js.Value) -> Handle needs { jsjit.RunGenerated } fails { js.Throw } {
+    let .Some(s) = rt.buffer_span(input) else { fail dom_error(mut rt, "EncodingError", "Missing audio data") }
+    let rate = rt.host.slots.offline_audio_context.at[ctx.ix].sample_rate
+    // Bound chunk scanning too. Allow up to 1 MiB of metadata at the sample limit.
+    if s.2 > 2 * AUDIO_MAX_SAMPLES + 1024 * 1024 { fail dom_error(mut rt, "EncodingError", "WAV file too large") }
+    let .Some(info) = pcm_wav_metadata(rt.buffers[s.0].view_of()) else {
+        fail dom_error(mut rt, "EncodingError", "Expected a complete PCM16 WAV file")
+    }
+    let channels = info.channels.to_u64()
+    let frames = info.frames.to_u64()
+    if info.sample_rate.to_f32() != rate || channels > AUDIO_MAX_CHANNELS.to_u64() ||
+        frames == 0 || frames * channels > AUDIO_MAX_SAMPLES {
+        fail dom_error(mut rt, "EncodingError", "Unsupported WAV dimensions or sample rate")
+    }
+    let out = OfflineAudioContext_create_buffer(mut rt, ctx, channels.to_i32(), frames.to_i32(), rate)?
+    for ch in 0..channels {
+        let v = rt.host.slots.audio_buffer.at[out.ix].views[ch]
+        let .Some(d) = rt.buffer_span(v) else { fail rt.type_error("Missing channel storage") }
+        for i in 0..frames {
+            if i % 4096 == 0 { rt.poll()? }
+            let pos = info.data_offset + 2 * (i * channels + ch)
+            let pcm = std.bytes.load_u16_le(rt.buffers[s.0], pos).to_i16().to_f32()
+            let sample: f32 = pcm / 32768.0
+            std.bytes.store_u32_le_slice(mut rt.buffers[d.0], d.1 + 4*i, sample.to_bits())
+        }
+    }
+    out
+}

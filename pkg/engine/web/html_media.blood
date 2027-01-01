@@ -1,4 +1,4 @@
-/// Explicit load() can read PCM WAV metadata. No decoder or playback is available.
+/// Explicit load() can read PCM WAV metadata without starting playback.
 namespace web
 
 pub struct TimeRanges {}
@@ -261,7 +261,7 @@ pub fn TextTrack_set_mode(mut rt: js.Runtime, this: Handle, value: TextTrackMode
 /// Metadata available without a decoder for a PCM WAV. Parsing is deliberately
 /// bounded to the supplied header bytes and accepts only complete, consistent
 /// RIFF/WAVE `fmt ` and `data` chunks.
-pub struct WavMetadata { pub duration: f64, pub channels: u16, pub sample_rate: u32 }
+pub struct WavMetadata { pub duration: f64, pub channels: u16, pub sample_rate: u32, pub data_offset: u64, pub frames: u32 }
 
 pub fn pcm_wav_metadata(bytes: [u8]) -> Option<WavMetadata> {
     if bytes.len() < 12 || bytes[..4] != b"RIFF" || bytes[8..12] != b"WAVE" { return .None }
@@ -269,7 +269,7 @@ pub fn pcm_wav_metadata(bytes: [u8]) -> Option<WavMetadata> {
     if end > bytes.len() || end < 12 { return .None }
     let at: u64 = 12
     let fmt: Option<u64> = .None
-    let data: Option<u32> = .None
+    let data: Option<(u64, u32)> = .None
     while at < end {
         if end - at < 8 { return .None }
         let size = std.bytes.load_u32_le(bytes, at + 4).to_u64()
@@ -279,13 +279,13 @@ pub fn pcm_wav_metadata(bytes: [u8]) -> Option<WavMetadata> {
             if size < 16 || fmt.is_some() { return .None }
             fmt = .Some(body)
         } else if bytes[at..at+4] == b"data" && data.is_none() {
-            data = .Some(size.to_u32())
+            data = .Some((body, size.to_u32()))
         }
         at = body + size + (size & 1)
         if at > end { return .None }
     }
     let .Some(f) = fmt else { return .None }
-    let .Some(data_size) = data else { return .None }
+    let .Some((offset, data_size)) = data else { return .None }
     let channels = std.bytes.load_u16_le(bytes, f + 2)
     let rate = std.bytes.load_u32_le(bytes, f + 4)
     let byte_rate = std.bytes.load_u32_le(bytes, f + 8)
@@ -293,7 +293,8 @@ pub fn pcm_wav_metadata(bytes: [u8]) -> Option<WavMetadata> {
     if std.bytes.load_u16_le(bytes, f) != 1 || std.bytes.load_u16_le(bytes, f + 14) != 16 { return .None }
     if channels == 0 || rate == 0 || align.to_u32() != channels.to_u32() * 2 ||
         byte_rate.to_u64() != rate.to_u64() * align.to_u64() || data_size % align.to_u32() != 0 { return .None }
-    .Some(WavMetadata { duration: data_size.to_f64() / byte_rate.to_f64(), channels, sample_rate: rate })
+    .Some(WavMetadata { duration: data_size.to_f64() / byte_rate.to_f64(), channels, sample_rate: rate,
+        data_offset: offset, frames: data_size / align.to_u32() })
 }
 
 priv fn media_request(mut h: Host, n: base.NodeId) {
