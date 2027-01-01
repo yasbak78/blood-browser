@@ -620,7 +620,7 @@ priv fn interpret_all(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGen
                     let heat = kernel_heat(rt, b)
                     if heat == 0 {
                         rt.frames[fi].pc = pc
-                        if run_loop(mut rt, frame, b)? { pc += c }
+                        if run_loop(mut rt, frame, b)? { kernel_ran(mut rt, b); pc += c }
                     } else if heat != NIL { set_kernel_heat(mut rt, b, heat - 1) }
                     else if rt.host.jit is .Some(port) && !jsjit.slot_current(port, kernel_owner(rt, b)) {
                         set_kernel_heat(mut rt, b, 64)

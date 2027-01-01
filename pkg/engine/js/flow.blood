@@ -211,7 +211,7 @@ priv fn fold_flow(mut rt: Runtime, frame: Frame, id: u32, k: Kernel) -> bool nee
     let acc = rt.stack[frame.base+k.acc]
     if rt.class_of(array) != CLASS_ARRAY || rt.sites[k.length_site].key != js.sym.LENGTH ||
         !index.is_int() || index.as_int() < 0 || !acc.is_int() {
-        set_kernel_heat(mut rt, id, 128)
+        cool_kernel(mut rt, id, 128)
         return false
     }
     let first = index.ix()+1
@@ -219,7 +219,7 @@ priv fn fold_flow(mut rt: Runtime, frame: Frame, id: u32, k: Kernel) -> bool nee
     if limit <= first || limit > 0x7FFF_FFFF || limit-first < 24 { return false }
     let n = std.num.min(limit-first,jsjit.BATCH)
     let list = rt.elems(array.ix())
-    if first+n > rt.list_cap(list) { set_kernel_heat(mut rt, id, 128); return false }
+    if first+n > rt.list_cap(list) { cool_kernel(mut rt, id, 128); return false }
     if rt.packet.is_empty() {
         rt.packet = Vec.filled(jsjit.WORDS.to_u64(),0)
         charge_metadata(mut rt,jsjit.WORDS.to_u64()*8)
@@ -228,7 +228,7 @@ priv fn fold_flow(mut rt: Runtime, frame: Frame, id: u32, k: Kernel) -> bool nee
     rt.packet[1] = first.to_u64()
     for i in 0u32..k.count {
         let v = kernel_input(rt,frame,k.inputs[i])
-        if !v.is_int() { set_kernel_heat(mut rt, id, 128); return false }
+        if !v.is_int() { cool_kernel(mut rt, id, 128); return false }
         rt.packet[3+i] = v.ix().to_u64()
     }
     std.buf.copy_from_slice<u64>(mut rt.packet.items,jsjit.LANES.to_u64(),rt.heap,list.to_u64()+1+first.to_u64(),n.to_u64())

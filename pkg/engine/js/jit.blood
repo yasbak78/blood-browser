@@ -62,6 +62,15 @@ priv const KERNEL_WORDS: u64 = 108
 @inline priv fn kernel_count(rt: Runtime) -> u64 { rt.kernels.len() / KERNEL_WORDS }
 @inline priv fn kernel_heat(rt: Runtime, id: u32) -> u32 { rt.kernels[id.to_u64() * KERNEL_WORDS] }
 @inline priv fn set_kernel_heat(mut rt: Runtime, id: u32, heat: u32) { rt.kernels[id.to_u64() * KERNEL_WORDS] = heat }
+/// A loop that could not run natively waits before the next try, twice as long after each
+/// failure in a row: a shape that never fits must not pay for a try every 128 turns.
+priv fn cool_kernel(mut rt: Runtime, id: u32, turns: u32) {
+    let b = id.to_u64() * KERNEL_WORDS
+    let failed = rt.kernels[b + 106]
+    rt.kernels[b] = turns << failed
+    if failed < 9 { rt.kernels[b + 106] = failed + 1 }
+}
+@inline priv fn kernel_ran(mut rt: Runtime, id: u32) { rt.kernels[id.to_u64() * KERNEL_WORDS + 106] = 0 }
 @inline priv fn kernel_len(rt: Runtime, id: u32) -> u32 { rt.kernels[id.to_u64() * KERNEL_WORDS + 4] }
 @inline priv fn kernel_charged(rt: Runtime, id: u32) -> bool { (rt.kernels[id.to_u64() * KERNEL_WORDS + 1] & 32) != 0 }
 @inline priv fn set_kernel_charged(mut rt: Runtime, id: u32) { rt.kernels[id.to_u64() * KERNEL_WORDS + 1] |= 32 }
@@ -670,24 +679,24 @@ priv fn run_loop(mut rt: Runtime, frame: Frame, id: u32) -> bool needs { jsjit.R
     if k.append { return append_chunk(mut rt,frame,k) }
     if k.stream { return fold_flow(mut rt,frame,id,k)? }
     if k.destination != NIL { return transfer_chunk(mut rt, frame, k) }
-    if k.dynamic != NIL && !resolve_key(rt, frame, mut k) { set_kernel_heat(mut rt, id, 128); return false }
+    if k.dynamic != NIL && !resolve_key(rt, frame, mut k) { cool_kernel(mut rt, id, 128); return false }
     if k.calls != 0 && !k.factor && !k.closure && k.callee != NIL {
         let f = kernel_input(rt, frame, k.inputs[k.callee-3])
-        if k.forwarded != NIL && !forwarded_leaf(rt,f,k.forwarded) { set_kernel_heat(mut rt, id, 128); return false }
+        if k.forwarded != NIL && !forwarded_leaf(rt,f,k.forwarded) { cool_kernel(mut rt, id, 128); return false }
         if k.projection {
             if rt.class_of(f) != CLASS_FUNCTION || rt.host.tools.recording_coverage ||
                 rt.frames.len() >= 15999 || rt.recursion_guard && rt.depth >= rt.native_limit { return false }
             let getter = rt.funcs[rt.hidden(f, 0).ix()]
-            if !projection(rt, getter, mut k) { set_kernel_heat(mut rt, id, 128); return false }
+            if !projection(rt, getter, mut k) { cool_kernel(mut rt, id, 128); return false }
         } else if !inline_add(rt, f, k.calls) && !(k.sum && guarded_leaf(rt, f, mut k)) {
             // A stable subtraction leaf can also be folded locally, never
             // under the native ticket for addition.
             if k.calls != 1 || !k.sum || !inline_add(rt, f, k.calls, true) {
-                set_kernel_heat(mut rt, id, 128)
+                cool_kernel(mut rt, id, 128)
                 return false
             }
             k.ops[k.call_op] |= 1
-            if !additive(k) { set_kernel_heat(mut rt, id, 128); return false }
+            if !additive(k) { cool_kernel(mut rt, id, 128); return false }
             k.constant = true
         }
     }
@@ -695,17 +704,17 @@ priv fn run_loop(mut rt: Runtime, frame: Frame, id: u32) -> bool needs { jsjit.R
     let bound = kernel_input(rt, frame, k.limit)
     if k.length_site != NIL {
         if rt.sites[k.length_site].key != js.sym.LENGTH || rt.class_of(bound) != CLASS_ARRAY {
-            set_kernel_heat(mut rt, id, 128)
+            cool_kernel(mut rt, id, 128)
             return false
         }
         bound = Value.uint(rt.array_len(bound.ix()).to_u64())
     }
     let acc = rt.stack[frame.base+k.acc]
-    if !index.is_int() || !bound.is_int() || (!k.sum && !acc.is_int()) { set_kernel_heat(mut rt, id, 128); return false }
+    if !index.is_int() || !bound.is_int() || (!k.sum && !acc.is_int()) { cool_kernel(mut rt, id, 128); return false }
     let left = index.as_int().to_i64()
     let right = bound.as_int().to_i64()
     let distance = (if k.descending { left-right } else { right-left }) + (if k.inclusive { 1 } else { 0 })
-    if distance < (if k.sum || k.factor { 2 } else { 96 }) { set_kernel_heat(mut rt, id, if k.factor { 1 } else { 32 }); return false }
+    if distance < (if k.sum || k.factor { 2 } else { 96 }) { if k.factor { set_kernel_heat(mut rt, id, 1) } else { cool_kernel(mut rt, id, 32) }; return false }
     let n = std.num.min(distance, jsjit.BATCH.to_i64()).to_u32()
     let step: i32 = if k.descending { -1 } else { 1 }
     if rt.live_bytes + rt.debt + jsjit.WORDS.to_u64()*8 + 4096 > rt.heap_limit { return false }
@@ -714,7 +723,7 @@ priv fn run_loop(mut rt: Runtime, frame: Frame, id: u32) -> bool needs { jsjit.R
     // reductions can run locally even when totals cross int32.
     if k.sum && (k.constant || jsjit.slot_ready(port, k.owner_id, k.slot) || !acc.is_int() || n < 2048) {
         let v = fold_add(rt, frame, k, index.as_int(), step, n, acc)
-        if v.is_empty() { set_kernel_heat(mut rt, id, 128); return false }
+        if v.is_empty() { cool_kernel(mut rt, id, 128); return false }
         pay_backedges(mut rt, n*(k.calls+1)-1)?
         jsjit.stat_add(mut rt.host.jit_stats, jsjit.STAT_FOLDED, n.to_u64())
         rt.stack[frame.base+k.acc] = v
@@ -745,7 +754,7 @@ priv fn run_loop(mut rt: Runtime, frame: Frame, id: u32) -> bool needs { jsjit.R
             if nested_flow(mut rt, frame, id, k, f, index.as_int(), nest_n, acc)? { return true }
             let dse_n = std.num.min(distance, 65536i64).to_u32()
             if execute_dse_outer(mut rt, frame, k, f, index.as_int(), dse_n, acc)? { return true }
-            set_kernel_heat(mut rt, id, 256)
+            cool_kernel(mut rt, id, 256)
             return false
         }
         turns = shape.turns
@@ -759,9 +768,9 @@ priv fn run_loop(mut rt: Runtime, frame: Frame, id: u32) -> bool needs { jsjit.R
         let v = kernel_input(rt, frame, k.inputs[i])
         if i+3 == k.callee || i+3 == k.dynamic { continue }
         if i+3 == k.array {
-            if !snapshot(mut rt, v, rt.packet[1].to_u32(), n, k) { set_kernel_heat(mut rt, id, 128); return false }
+            if !snapshot(mut rt, v, rt.packet[1].to_u32(), n, k) { cool_kernel(mut rt, id, 128); return false }
         } else {
-            if !v.is_int() { set_kernel_heat(mut rt, id, 128); return false }
+            if !v.is_int() { cool_kernel(mut rt, id, 128); return false }
             rt.packet[3+i] = v.ix().to_u64()
         }
     }
@@ -831,7 +840,7 @@ priv fn execute_kernel(mut rt: Runtime, id: u32, n: u32, mode: u32) -> bool need
     jsjit.stat_add(mut rt.host.jit_stats, jsjit.STAT_BATCHES, 1)
     if !ok {
         jsjit.stat_add(mut rt.host.jit_stats, jsjit.STAT_EXITS, 1)
-        set_kernel_heat(mut rt, id, 128)
+        cool_kernel(mut rt, id, 128)
         rt.poll(true)?
         return false
     }
