@@ -61,7 +61,7 @@ test "rejected local connections leave a starting worker alive" {
 }
 
 test "a late answer is a timeout, and keeps its console while there is grace" {
-    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, WinProcInfo, Sys } {
         let graces: Vec<u64> = [0, 60_000_000_000]
         for grace in graces {
             let p = Pool.new(PoolConfig { size: 1 })

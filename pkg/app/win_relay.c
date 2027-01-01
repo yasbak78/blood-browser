@@ -85,6 +85,8 @@ typedef struct br_msg {
 } br_msg;
 
 static LPFN_CONNECTEX g_connectex;
+// Not declared by every compiler's headers. Without it a lookup ends by itself.
+static INT (WSAAPI *g_cancel)(LPHANDLE handle);
 static VOID CALLBACK dns_done(DWORD err, DWORD bytes, LPWSAOVERLAPPED ov);
 
 // Counts one more connection. 0 when the owner already has far too many queued, or no memory is left.
@@ -145,7 +147,7 @@ static void close_trys(br_conn *c) {
 
 static void cancel_lookup(br_conn *c) {
   if (c->lookup_pending && c->dns_handle) {
-    GetAddrInfoExCancel(&c->dns_handle);
+    if (g_cancel) g_cancel(&c->dns_handle);
     c->dns_handle = NULL;
   }
 }
@@ -643,7 +645,7 @@ static VOID CALLBACK dns_done(DWORD err, DWORD bytes, LPWSAOVERLAPPED ov) {
 static void timeout_lookup(br_conn *c) {
   if (c->closing) return;
   if (c->lookup_pending && c->dns_handle) {
-    GetAddrInfoExCancel(&c->dns_handle);
+    if (g_cancel) g_cancel(&c->dns_handle);
     c->dns_handle = NULL;
   }
   c->lookup_timedout = 1;
@@ -812,6 +814,7 @@ br_relay *br_start(void) {
   InitializeCriticalSection(&r->lock);
   r->port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
   if (!r->port) { DeleteCriticalSection(&r->lock); free(r); return NULL; }
+  g_cancel = (INT (WSAAPI *)(LPHANDLE))(void *)GetProcAddress(GetModuleHandleW(L"ws2_32.dll"), "GetAddrInfoExCancel");
   s = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, NULL, 0, WSA_FLAG_OVERLAPPED);
   if (s != INVALID_SOCKET) {
     GUID g = WSAID_CONNECTEX;
