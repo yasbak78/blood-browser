@@ -18,7 +18,7 @@ test "worker accounting reads the running process, not a Linux page size constan
 }
 
 test "a process whose resident bytes cannot be read is not zero" {
-    provide { std.sys.Host, Sys } {
+    provide { std.sys.Host, Sys, WinProcInfo } {
         let page = Sys.getpagesize().to_u64()
         // A pid no process has: the read fails, and the caller must be able to
         // tell that apart from a worker that genuinely uses no memory.
@@ -32,7 +32,7 @@ test "a process whose resident bytes cannot be read is not zero" {
 }
 
 test "a worker can lose RSS accounting even when the server has it" {
-    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys, WinProcInfo } {
         let p = Pool.new(PoolConfig { size: 1 })
         assert !p.warn_missing_rss
         p.warn_missing_rss = true

@@ -8,7 +8,7 @@ pub struct Resolved {
     pub author_frame: bool = false
     /// The same inherited size with the other generic default (fixed or proportional).
     priv alternate_size: f32 = 13.0
-    priv parent: u32
+    pub parent: u32
     priv no_box_tree: bool = false
     /// It inherits something by name that isn't inherited by itself.
     priv asks_parent: bool = false
@@ -18,7 +18,7 @@ pub struct Resolved {
     pub ua_margin_bottom: bool = false
     priv cw: f32 = 0.0
     priv ch: f32 = 0.0
-    priv props: Fields
+    pub props: Fields
     /// Index of the owner when no local custom property changed.
     priv var_source: u32 = NO_STYLE
     /// Only changes made here. A missing value masks an inherited name
@@ -339,7 +339,7 @@ priv fn same_block(a:Block,b:Block) -> bool {
 // Conditions repeated by @media or @supports blocks are identical for
 // every rule in this reindex. Never retain answers across media changes.
 priv fn query_active(mut answers:Map<str,bool>, media:Media, expr:str, feature:bool) -> bool {
-    if answers.get_view(expr) is .Some(v) { return v.to_owned() }
+    if answers.get_view(expr) is .Some(v) { return v }
     let yes = if feature { supports(expr) } else { media_matches(media,expr) }
     if answers.len() < 128 && expr.len() <= 512 { answers.insert(base.own(expr),yes) }
     yes
@@ -505,7 +505,7 @@ priv fn reindex(mut e: Engine) {
             let signature = block_fingerprint(rule.block)
             let block_id = j.to_u32()
             if blocks.get_view(signature) is .Some(i0) {
-                if same_block(rule.block,held.rules[i0].block) { block_id = i0.to_owned() }
+                if same_block(rule.block,held.rules[i0].block) { block_id = i0 }
             } else { blocks.insert(signature,block_id) }
             if previous == held.rules.len() || held.rules[previous].layer_name != rule.layer_name {
                 layer_id = if rule.layer_name.is_empty() { std.u32.MAX }

@@ -519,7 +519,7 @@ priv fn Pool.reap(mut p: Pool, mut poller: std.sys.Poller) needs { std.sys.Host,
 
 /// The server may be able to read its own RSS but not a worker's.
 /// Warn at most once, even if every subsequent sample is missing.
-priv fn checked_rss(mut p: Pool, pid: i32) -> Option<u64> needs { std.sys.Fs, std.sys.Stdio, Sys } {
+priv fn checked_rss(mut p: Pool, pid: i32) -> Option<u64> needs { std.sys.Fs, std.sys.Stdio, Sys, WinProcInfo } {
     let rss = resident(pid, p.page_size)
     if p.warn_missing_rss && rss.is_none() {
         p.warn_missing_rss = false
