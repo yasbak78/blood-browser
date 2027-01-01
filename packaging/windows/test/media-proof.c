@@ -9,6 +9,14 @@
  * set LIBS=advapi32.lib userenv.lib ws2_32.lib iphlpapi.lib runtimeobject.lib windowsapp.lib uuid.lib delayimp.lib
  * cl /nologo /W3 /O1 /MT "%T%\media-pdf.c" %OBJ% shlwapi.lib shcore.lib windowscodecs.lib %LIBS% /Fe:pdf.exe /link /delayload:shlwapi.dll /delayload:api-ms-win-shcore-stream-winrt-l1-1-0.dll
  * cl /nologo /W3 /O1 /MT "%T%\media-h264.c" %OBJ% mfplat.lib mfuuid.lib %LIBS% /Fe:h264.exe /link /delayload:mfplat.dll
+ * cl /nologo /W3 /O1 /MT "%T%\media-avc.c" "%A%\win_video.c" %OBJ% mfuuid.lib %LIBS% /Fe:avc.exe
+ * cl /nologo /W3 /O1 /MT /DMEDIA_AVC_PROBE_ONLY "%T%\media-avc.c" "%A%\win_video.c" %OBJ% mfuuid.lib %LIBS% /Fe:avc-probe.exe
+ * avc-probe.exe blue.h264 --msys-dacl
+ * avc.exe blue.h264
+ * avc.exe blue.h264 --msys-dacl
+ *
+ * The probe regression requires token_open_error=5 and success at availability-only.
+ * The two full runs separately test COM activation, decoding and release.
  * pdf.exe two.pdf
  * h264.exe blue.h264
  *
@@ -96,18 +104,40 @@ static int probe_result(int port)
     closesocket(s);
     return result;
 }
-static int sealed(void)
+
+// Reproduce the missing logon SID independently of the shell. Change only this
+// one-shot proof parent's default DACL, before it creates the real page token.
+static int msys_dacl(void)
 {
     HANDLE token;
+    union { TOKEN_USER user; BYTE bytes[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]; } owner;
+    BYTE admins[SECURITY_MAX_SID_SIZE], system[SECURITY_MAX_SID_SIZE];
+    DWORD a = sizeof(admins), s = sizeof(system), n;
+    DWORD storage[128];
+    TOKEN_DEFAULT_DACL dacl = { (PACL)storage };
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_DEFAULT, &token)) return 0;
+    int ok = GetTokenInformation(token, TokenUser, &owner, sizeof(owner), &n) &&
+        CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, admins, &a) &&
+        CreateWellKnownSid(WinLocalSystemSid, NULL, system, &s) &&
+        InitializeAcl(dacl.DefaultDacl, sizeof(storage), ACL_REVISION) &&
+        AddAccessAllowedAce(dacl.DefaultDacl, ACL_REVISION, GENERIC_ALL, owner.user.User.Sid) &&
+        AddAccessAllowedAce(dacl.DefaultDacl, ACL_REVISION, GENERIC_ALL, admins) &&
+        AddAccessAllowedAce(dacl.DefaultDacl, ACL_REVISION, GENERIC_ALL, system) &&
+        SetTokenInformation(token, TokenDefaultDacl, &dacl, sizeof(dacl));
+    CloseHandle(token);
+    return ok;
+}
+
+static int sealed(void)
+{
+    HANDLE token = (HANDLE)(LONG_PTR)-4;
     DWORD app = 0, n;
     TOKEN_GROUPS caps;
     PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY policy;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 0;
     int ok = GetTokenInformation(token, TokenIsAppContainer, &app, sizeof(app), &n) && app &&
         GetTokenInformation(token, TokenCapabilities, &caps, sizeof(caps), &n) && !caps.GroupCount &&
         GetProcessMitigationPolicy(GetCurrentProcess(), ProcessSystemCallDisablePolicy, &policy, sizeof(policy)) &&
         policy.DisallowWin32kSystemCalls;
-    CloseHandle(token);
     if (!ok) return 0;
     char file[MAX_PATH], port[16];
     if (!GetEnvironmentVariableA("TEST_FILE", file, sizeof(file)) ||
@@ -132,8 +162,13 @@ static int page(void)
     SOCKET s = socket(AF_INET, SOCK_STREAM, 0);
     if (connect(s, (struct sockaddr *)&a, sizeof(a)) ||
         !transfer(s, header, sizeof(header), 1) || !transfer(s, cookie, 32, 1)) return 4;
+    // The old availability check would have stopped at this open.
+    HANDLE token;
+    DWORD open_error = ERROR_SUCCESS;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) CloseHandle(token);
+    else open_error = GetLastError();
     BYTE ready = (BYTE)sealed();
-    if (!transfer(s, &ready, 1, 1) || !ready) return 5;
+    if (!transfer(s, &ready, 1, 1) || !transfer(s, &open_error, sizeof(open_error), 1) || !ready) return 5;
     if (!transfer(s, &size, sizeof(size), 0) || !size || size > sizeof(bytes) ||
         !transfer(s, bytes, size, 0)) return 6;
     const char *step = "init";
@@ -166,7 +201,8 @@ int main(int argc, char **argv)
     if (WSAStartup(MAKEWORD(2,2), &w)) return 1;
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     if (argc == 2 && !strcmp(argv[1], "page")) return page();
-    if (argc != 2) return 2;
+    int restricted_default = argc == 3 && !strcmp(argv[2], "--msys-dacl");
+    if (argc != 2 && !restricted_default) return 2;
     setvbuf(stdout, NULL, _IONBF, 0);
     char file[MAX_PATH], args[MAX_PATH + 8], root[MAX_PATH], env[1024], cookie[33], check[32], report[512];
     BYTE bytes[4097], random[16], ready = 0;
@@ -190,6 +226,7 @@ int main(int argc, char **argv)
     limits.ProcessMemoryLimit = 256 * 1024 * 1024;
     job = CreateJobObjectW(NULL, NULL);
     if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) return 7;
+    if (restricted_default && !msys_dacl()) { puts("default DACL setup failed"); return 11; }
     int pid = blood_windows_spawn_page((BYTE *)args, n+6, (BYTE *)env, len, 1);
     if (!pid) { printf("spawn failed %lu\n", GetLastError()); return 8; }
     HANDLE child = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
@@ -202,6 +239,10 @@ int main(int argc, char **argv)
     SOCKET s = accept(l, NULL, NULL);
     if (setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (char *)&timeout, sizeof(timeout)) ||
         !transfer(s, check, 32, 0) || memcmp(check, cookie, 32) || !transfer(s, &ready, 1, 0) || ready < 1 || ready > 3) goto failure;
+    DWORD open_error;
+    if (!transfer(s, &open_error, sizeof(open_error), 0)) goto failure;
+    printf("token_open_error=%lu pseudo_query=ok\n", open_error);
+    if (restricted_default && open_error != ERROR_ACCESS_DENIED) goto failure;
     struct timeval immediate = {0, 0};
     FD_ZERO(&rd); FD_SET(probe, &rd);
     if (select(0, &rd, NULL, NULL, &immediate) != 0) goto failure;

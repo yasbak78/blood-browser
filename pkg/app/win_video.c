@@ -48,17 +48,16 @@ static __thread Platform api;
 
 static int confined(void)
 {
-    HANDLE token;
+    // GetCurrentProcessToken pseudo handle. A restricted page may lack permission
+    // to open its own token under the launcher's default DACL. Do not close it.
+    HANDLE token = (HANDLE)(LONG_PTR)-4;
     DWORD app = 0, n;
     TOKEN_GROUPS caps;
     PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY policy;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 0;
-    int ok = GetTokenInformation(token, TokenIsAppContainer, &app, sizeof(app), &n) && app &&
+    return GetTokenInformation(token, TokenIsAppContainer, &app, sizeof(app), &n) && app &&
         GetTokenInformation(token, TokenCapabilities, &caps, sizeof(caps), &n) && !caps.GroupCount &&
         GetProcessMitigationPolicy(GetCurrentProcess(), ProcessSystemCallDisablePolicy, &policy, sizeof(policy)) &&
         policy.DisallowWin32kSystemCalls;
-    CloseHandle(token);
-    return ok;
 }
 
 static void unload(void)

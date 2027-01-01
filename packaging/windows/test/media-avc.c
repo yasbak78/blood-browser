@@ -77,6 +77,12 @@ static HRESULT check_mode(const BYTE *bytes, DWORD size, char *out, size_t cap, 
 
 HRESULT decode(const BYTE *bytes, DWORD size, char *out, size_t cap, const char **step)
 {
+#ifdef MEDIA_AVC_PROBE_ONLY
+    // Exercise only the production capability probe, independently of COM
+    // activation. The full build below must still decode every frame.
+    *step = "availability-only";
+    return CMD(0,0) == 1 ? S_OK : E_FAIL;
+#else
     if (size < 4 || memcmp(bytes, "RED1", 4)) {
         for (int mode = 3; mode > 0; --mode) {
             HRESULT hr = check_mode(bytes, size, out, cap, step, mode);
@@ -84,4 +90,5 @@ HRESULT decode(const BYTE *bytes, DWORD size, char *out, size_t cap, const char 
         }
     }
     return check_mode(bytes, size, out, cap, step, 0);
+#endif
 }
