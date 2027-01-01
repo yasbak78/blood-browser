@@ -125,6 +125,16 @@ pub fn is_local_host(host: str) -> bool {
     h != "" && (h.ends_with(".localhost") || !h.contains("."))
 }
 
+/// Whether the two names are one host to the browser's relay, which takes every name of this PC's loopback
+/// address for the same (`host_same` in win_net.c).
+pub fn same_local_host(a: str, b: str) -> bool {
+    let x = policy_host(bare_host(a))
+    let y = policy_host(bare_host(b))
+    x == y || is_loopback_name(x) && is_loopback_name(y)
+}
+
+priv fn is_loopback_name(name: str) -> bool { (name is "localhost" | "127.0.0.1" | "::1") || name.ends_with(".localhost") }
+
 /// What follows the address in the message when the browser refused a local one.
 pub const LOCAL_REFUSED: str = " is on a private network that this page may not use"
 
@@ -132,12 +142,15 @@ pub const LOCAL_REFUSED: str = " is on a private network that this page may not 
 /// public page, so that a sign-in there can come back. Until then only a top-level navigation may go back:
 /// nothing the public page, its frames or its workers ask for. `askers` are the asking document and the
 /// pages around it; an address that can't be read counts as public.
-/// An address the client allowed besides is only for documents of the origin it named, not for popups.
+/// An address the client allowed besides is only for documents of the origin it named, not for popups,
+/// and only by the name it was allowed by: the relay would let another name of the same host through.
 pub fn local_request_allowed(config: Config, target: str, port: u16, top_level: bool, popup: bool, askers: [str]) -> bool {
     if config.relay_port == 0 || top_level || !is_local_host(target) { return true }
     let host = policy_host(bare_host(target))
+    let other_name = false
     for g in config.local_grants {
-        if g.port != port || policy_host(g.host) != host { continue }
+        if g.port != port || !same_local_host(g.host, target) { continue }
+        if policy_host(g.host) != host { other_name = true; continue }
         if popup || askers.is_empty() { return false }
         for a in askers {
             let u = std.url.parse(a) ?? return false
@@ -145,6 +158,7 @@ pub fn local_request_allowed(config: Config, target: str, port: u16, top_level: 
         }
         return true
     }
+    if other_name { return false }
     for a in askers {
         let u = std.url.parse(a) ?? return false
         if u.scheme != "file" && !is_local_host(u.host) { return false }
@@ -177,6 +191,28 @@ test "an address allowed besides is for one origin, host and port, and not for p
     assert !local_request_allowed(c, "localhost", 8000, false, false, [here.clone(), other.clone()])
     assert !local_request_allowed(c, "localhost", 8000, false, false, ["https://login.example/"])
     assert !local_request_allowed(c, "localhost", 8000, false, false, [])
+}
+
+test "an address allowed besides is not open by another name of the same host" {
+    let here = "http://localhost:3000/app"
+    let names = ["localhost", "127.0.0.1", "[::1]", "app.localhost"]
+    for name in names {
+        let one = LocalGrant { origin: "http://localhost:3000", host: bare_host(name), port: 8000 }
+        let c = Config { relay_port: 1, local_grants: [move one] }
+        for target in names {
+            assert local_request_allowed(c, target, 8000, false, false, [here.clone()]) == (target == name)
+            assert !local_request_allowed(c, target, 8000, false, true, [here.clone()])
+            assert !local_request_allowed(c, target, 8000, false, false, ["http://localhost:4000/"])
+            // The page's own port keeps the older rule.
+            assert local_request_allowed(c, target, 3000, false, false, [here.clone()])
+        }
+    }
+    let both = Config { relay_port: 1, local_grants: [
+        LocalGrant { origin: "http://localhost:3000", host: "localhost", port: 8000 },
+        LocalGrant { origin: "http://localhost:3000", host: "127.0.0.1", port: 8000 },
+    ] }
+    assert local_request_allowed(both, "localhost", 8000, false, false, [here.clone()]) && local_request_allowed(both, "127.0.0.1", 8000, false, false, [here.clone()])
+    assert same_local_host("LOCALHOST.", "::1") && !same_local_host("192.168.1.5", "localhost") && !same_local_host("127.0.0.2", "127.0.0.1")
 }
 
 /// Apply on every hop, before DNS, cache lookup, proxy or socket dial.

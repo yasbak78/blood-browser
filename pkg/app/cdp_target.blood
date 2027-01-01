@@ -161,6 +161,7 @@ priv fn close_target(mut f: Front, t: u32) needs { std.sys.Host, std.sys.ProcSys
     let at = host_of(f, t.to_u64())
     let shared = false
     for i in 0..f.targets.len() { if f.targets[i].live && host_of(f, i) == at { shared = true } }
+    if t.to_u64() == at { end_grants(mut f, at) }
     if shared { control(mut f, t.to_u64(), "{\"op\":\"close_window\"}") } else if !park_page(mut f, at, leaving) { stop_page(mut f, at) }
     for w in 0..f.workers.len() { if f.workers[w].live && f.workers[w].target == t { worker_went(mut f, w.to_u32()) } }
     let n = f.sessions.len()

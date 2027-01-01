@@ -244,12 +244,26 @@ priv fn allow_local(mut f: Front, s: u32, params: std.json.Value) -> str needs {
     if f.targets[t].host.is_some() { fail cdp_fail("a popup gets no further local addresses") }
     let at = f.targets[t].at_origin.clone()
     if !(at is "" | "://") && at != g.origin { fail cdp_fail("the page is at $at, not at ${g.origin}") }
-    if f.targets[t].local_grants.contains(g) { return "{}" }
+    if f.targets[t].local_grants.contains(g) || own_address(g) { return "{}" }
     if f.targets[t].local_grants.len() >= 16 { fail cdp_fail("a page gets at most 16 further local addresses") }
     f.targets[t].local_grants.push(move g)
     tell_grants(mut f, t)
     if f.targets[t].pid > 0 { lend_grants(f, t) }
     "{}"
+}
+
+/// Whether the page is at that very address, which it may use anyway.
+priv fn own_address(g: net.LocalGrant) -> bool {
+    let site = local_site(g.origin) ?? return false
+    site.1 == g.port && net.same_local_host(site.0, g.host)
+}
+
+/// The window that the process was started for closes. Its popups, or the next page there, get nothing the client
+/// allowed that page.
+priv fn end_grants(mut f: Front, t: u64) needs { std.sys.Poll, Sys, std.sys.Net } {
+    if f.targets[t].local_grants.is_empty() { return }
+    move_grants(mut f, t, "")
+    lend_locals(f, t)
 }
 
 priv fn local_grant(origin: str, name: str, port: f64) -> net.LocalGrant fails { CdpError } {
@@ -270,6 +284,8 @@ test "only one exact local host and port can be allowed, and only to a local pag
     let from = "http://localhost:3000"
     assert local_grant(from, "LocalHost", 8000.0)? == net.LocalGrant { origin: from.clone(), host: "localhost", port: 8000 }
     assert local_grant(from, "[::1]", 1.0)?.host == "::1" && local_grant(from, "::1", 1.0)?.host == "::1"
+    assert own_address(local_grant(from, "localhost", 3000.0)?) && own_address(local_grant(from, "127.0.0.1", 3000.0)?)
+    assert !own_address(local_grant(from, "localhost", 3001.0)?) && !own_address(local_grant(from, "192.168.1.5", 3000.0)?)
     for host in ["", "*", "*.localhost", "example.org", "8.8.8.8", "localhost:80", "a/b", "[2606:4700::1]"] { assert (try local_grant(from, host, 80.0)).is_err() }
     for port in [0.0, -1.0, 80.5, 65536.0] { assert (try local_grant(from, "localhost", port)).is_err() }
     for bad in ["", "*", "http://localhost:3000/", "https://example.org", "file:///C:/x"] { assert (try local_grant(bad, "localhost", 80.0)).is_err() }

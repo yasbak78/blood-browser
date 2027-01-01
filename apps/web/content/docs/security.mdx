@@ -139,8 +139,10 @@ only with pages you trust.
 
 For a local page that needs a second port, such as its API or reload socket,
 a DevTools client sends `Blood.allowLocalAddress` with the page's `origin` and
-one `host` and `port`. It ends when the page leaves that origin. Other tabs,
-popups and public pages don't get it. When an address is refused, clients with
+one `host` and `port`. It ends when the page closes or leaves that origin. Other
+tabs, popups and public pages don't get it, and only that name of the host is
+open, not `127.0.0.1` when you allowed `localhost`. A popup can still show a
+document from that address, but its requests there are refused. When an address is refused, clients with
 `Network` enabled get `Blood.localAddressRefused` with `origin`, `host` and `port`.
 
 Your computer's own addresses count as local too, also public ones, and so
@@ -156,5 +158,7 @@ private address. The browser can't know the public address of your router.
   can come back. Until then, requests, frames, workers and WebSockets of the
   public page to that address are refused, and only opening it as the page
   works. A taken-over page process could get around that, for that one address
-  and port. Starting a new process at that moment would close this; that isn't
+  and port. In the same way it could use an address you allowed with
+  `Blood.allowLocalAddress` from a popup, or by another name of your computer
+  such as `localhost` for `127.0.0.1`. Starting a new process at that moment would close this; that isn't
   done yet.
