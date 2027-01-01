@@ -181,8 +181,9 @@ priv fn note_local(mut f: Front, at: u64, url: str) needs { std.sys.Poll, Sys, s
         f.targets[t].from_origin = f.targets[t].at_origin.clone()
         move_grants(mut f, t, origin_of(url))
     }
-    if url == "about:blank" { lend_locals(f, t); return }
+    if url == "about:blank" { f.targets[t].local_at = .None; lend_locals(f, t); return }
     let site = local_site(url)
+    f.targets[t].local_at = local_site(url)
     if site is .Some(s) && !f.targets[t].locals.any({ x => x.0 == s.0 && x.1 == s.1 }) { f.targets[t].locals.push((s.0.clone(), s.1)) }
     f.targets[t].locals_open = false
     if f.targets[t].pid <= 0 { f.targets[t].locals_open = site.is_some(); return }
@@ -198,6 +199,7 @@ priv fn lend_locals(f: Front, t: u64) needs { Sys } {
     let _ = Sys.win_net_drop(f.targets[t].pid)
     lend_proxies(f, t)
     lend_grants(f, t)
+    if f.targets[t].local_at is .Some(s) { let _ = Sys.win_net_allow(f.targets[t].pid, s.0, s.1.to_i32()) }
     if !f.targets[t].locals_open { return }
     for s in f.targets[t].locals { let _ = Sys.win_net_allow(f.targets[t].pid, s.0, s.1.to_i32()) }
 }

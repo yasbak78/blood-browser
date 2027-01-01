@@ -63,6 +63,8 @@ priv struct Target {
     /// Local addresses the client opened in this target, and whether its page may use them now.
     locals: Vec<(str, u16)> = []
     locals_open: bool = false
+    /// The one of them that the client opened last, while it has not gone elsewhere.
+    local_at: Option<(str, u16)> = .None
     /// Further local addresses the client allowed the page at one origin, the origin the target is at, and
     /// the one it is leaving while the client's navigation is under way.
     local_grants: Vec<net.LocalGrant> = []
