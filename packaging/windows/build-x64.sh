@@ -36,4 +36,4 @@ IFS=. read -r major minor patch <<<"$version"
   -O res "$root/packaging/windows/version.rc" "$obj/version.res"
 "$CC" --target=x86_64-w64-windows-gnu -fuse-ld=lld -O3 -Wl,--stack,8388608 -Wl,-Xlink=-force:multipleres -static -o "$out" \
   "$obj"/*.o "$obj/version.res" blood0.res -L"$gcc_dir" -L"$syslib" \
-  -lmingw32 -lgcc -lmingwex -lsynchronization -lbcrypt -lws2_32 -lcrypt32 -ladvapi32 -lucrt -lmsvcrt -lkernel32
+  -lmingw32 -lgcc -lmingwex -lsynchronization -lbcrypt -lws2_32 -liphlpapi -lcrypt32 -ladvapi32 -luserenv -lucrt -lmsvcrt -lkernel32
