@@ -140,8 +140,11 @@ priv fn is_attachment(head: net.Head) -> bool {
 /// Whether the answer to the current frame is a file to save, as in Chrome: an attachment, or a type that frames
 /// don't show. An error isn't one, sound and film show in Chrome, and a sandbox can forbid downloads.
 priv fn saves_answer(h: Host, head: net.Head) -> bool {
-    if h.view.parent == NO_SLOT || h.view.retired || h.view.no_downloads || head.status >= 400 || object_owner(h).is_some() { return false }
+    if h.view.parent == NO_SLOT || h.view.retired || h.view.no_downloads || head.status >= 400 { return false }
     if head.status == 204 || head.status == 205 { return false }
+    if object_owner(h).is_some() {
+        return is_attachment(head) && net.document_type(head.headers).0 == "application/pdf"
+    }
     if is_attachment(head) { return true }
     let (kind, _) = document_mime(head)
     net.normalized_mime(kind).is_some() && shape_of(kind).is_none() && !kind.starts_with("audio/") && !kind.starts_with("video/")

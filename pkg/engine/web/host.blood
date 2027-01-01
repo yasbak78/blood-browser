@@ -217,6 +217,8 @@ pub struct View {
     /// a frame or window begins with.
     pub arrival: Arrival = .Auto
     pub blank: bool = false
+    /// The requested URL, while script sees this frame's initial about:blank.
+    priv frame_url: str = ""
     priv popup_url: str = ""
     priv popup_referrer: str = ""
     /// The frame was created with a script URL, not a navigation to its blank document.
@@ -391,7 +393,7 @@ pub struct ImageUse {
 
 /// How a document's bytes become a tree.
 @derive(Copy, Eq, Show)
-pub enum Shape { Html, Xml, Svg, Image, Text }
+pub enum Shape { Html, Xml, Svg, Image, Text, Pdf }
 
 /// What a request is for.
 pub enum Load {

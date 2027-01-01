@@ -13,7 +13,7 @@ priv fn add_object(mut h: Host, n: base.NodeId) {
     let raw = object_address(h.doc, n)
     if raw.is_empty() { return }
     let kind = essence(attr_or_empty(h.doc, n, base.atom.TYPE))
-    if !(kind is "" | "text/html" | "application/xhtml+xml" | "image/svg+xml" | "text/xml" | "application/xml") {
+    if !(kind is "" | "application/pdf" | "text/html" | "application/xhtml+xml" | "image/svg+xml" | "text/xml" | "application/xml") {
         if !kind.starts_with("image/") { object_failed(mut h, n) }
         return
     }

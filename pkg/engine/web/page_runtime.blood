@@ -17,6 +17,7 @@ priv fn install_window_core(mut rt: js.Runtime) needs { jsjit.RunGenerated } {
 }
 
 priv fn initialize_realm(mut rt: js.Runtime) needs { jsjit.RunGenerated } {
+    initial_frame_blank(mut rt.host)
     if rt.host.tools.zone is .Some(zone) { rt.date_zone = zone.clone() }
     let creating = now()
     if rt.host.bindings.proto.is_empty() { install_window_core(mut rt) }
@@ -216,7 +217,7 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool needs { jsjit.RunG
 /// meanwhile. The other tasks hold event objects and nodes in variables between their calls.
 priv fn run_task(mut rt: js.Runtime) -> bool needs { jsjit.RunGenerated } fails { js.Throw } {
     let task = std.mem.replace(mut rt.host.task, Task.None)
-    let open = task is .Script(_) | .Callback { kind: .Timer | .Animation | .Idle | .Microtask | .Transfer, .. } | .Evaluate(_) | .Predicate(_)
+    let open = task is .Script(_) | .Pdf(_) | .Callback { kind: .Timer | .Animation | .Idle | .Microtask | .Transfer, .. } | .Evaluate(_) | .Predicate(_)
     if !open { rt.no_gc += 1 }
     defer { if !open { rt.no_gc -= 1 } }
     match move task {
@@ -231,6 +232,7 @@ priv fn run_task(mut rt: js.Runtime) -> bool needs { jsjit.RunGenerated } fails 
         .Unload { ask } => unload_here(mut rt, ask)
         .Traverse { url, state } => traverse_here(mut rt, url, state)
         .AskTravel { url, slot, same } => ask_travel(mut rt, url, slot, same)
+        .Pdf(bytes) => pdf_start(mut rt, move bytes)?
         .Script(ix) => {
             let name = rt.host.view.scripts.items[ix].url.clone()
             let source = std.mem.take(mut rt.host.view.scripts.items[ix].src)

@@ -40,7 +40,7 @@ test "meta refresh" {
 test "types" {
     assert essence("Text/HTML; Charset=\"UTF-8\"") == "text/html" && charset_of("Text/HTML; Charset=\"UTF-8\"") == "UTF-8"
     assert charset_of("text/html") == "" && charset_of("text/html;charset=gbk ;x=y") == "gbk"
-    assert shape_of("application/ld+json") is .Some(.Text) && shape_of("application/pdf") is .None
+    assert shape_of("application/ld+json") is .Some(.Text) && shape_of("application/pdf") is .Some(.Pdf)
     assert sniff("  <!doctype html>") == "text/html" && sniff("plain words") == "text/plain" && sniff([0, 1, 2]) == "application/octet-stream"
 }
 

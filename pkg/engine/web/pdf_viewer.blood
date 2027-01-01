@@ -1,0 +1,204 @@
+namespace web
+
+// Only the viewer receives these arguments. No PDF URL, bytes or text are interpolated into script.
+priv fn pdf_viewer() -> str {
+    r#"(function(data, asset, memoryLimit) {
+'use strict'
+const {getDocument, TextLayer, AnnotationMode} = globalThis.pdfjsLib
+const file = location.pathname.split('/').pop() || 'Document.pdf'
+try { document.title = decodeURIComponent(file) } catch { document.title = file }
+const style = document.createElement('style')
+style.textContent = `
+body{margin:0;background:rgb(82,86,89);font:16px sans-serif;color:white}
+main{position:relative;min-width:100%}
+section{position:absolute;background:white;box-shadow:0 2px 5px rgb(34,34,34)}
+canvas,.text{display:block;position:absolute;inset:0;width:100%;height:100%}
+.text{overflow:hidden;line-height:1;text-align:initial;transform-origin:0 0}
+.text span,.text br{position:absolute;color:transparent;white-space:pre;cursor:text;transform-origin:0 0}
+.text span{font-size:calc(var(--total-scale-factor) * var(--font-height) * var(--min-font-size));transform:rotate(var(--rotate,0deg)) scaleX(var(--scale-x,1)) scale(var(--min-font-size-inv))}
+.text ::selection{background:rgba(40,110,250,.35)}
+a{position:absolute;cursor:pointer}
+a:hover{background:rgba(50,100,250,.15)}
+`
+document.head.append(style)
+const root = document.createElement('main')
+document.body.append(root)
+const MAX_PIXELS = 8000000, gap = 12
+let doc, sizes, positions, zoom, total, widest, stopped = false, scheduled = false
+const live = new Map()
+class BundledData {
+  async fetch({kind, filename}) {
+    const dir = kind === 'cMapUrl' ? 'cmaps' : kind === 'standardFontDataUrl' ? 'standard_fonts' : null
+    const bytes = dir && asset(dir + '/' + filename)
+    if (!bytes) throw Error('Missing PDF resource')
+    return bytes
+  }
+}
+// The worker imports each JS fallback once, on first use. Asset names are checked by the host.
+globalThis.pdfjsWorker.loadDecoder = async name => ({default:await asset('wasm/'+name)})
+// Budget three full RGBA buffers for decoding and resizing, leaving a quarter of the
+// page limit for the document and viewer. At 768 MiB this allows 50,331,648 pixels.
+const maxImageSize = Math.floor(memoryLimit/16)
+const task = getDocument({data, BinaryDataFactory:BundledData, useWorkerFetch:false,
+  useSystemFonts:false, useWasm:false, isEvalSupported:false, enableXfa:false,
+  isOffscreenCanvasSupported:typeof OffscreenCanvas==="function", isImageDecoderSupported:false,
+  canvasMaxAreaInBytes:MAX_PIXELS*4, maxImageSize, verbosity:0})
+data = null
+function drop(i) {
+  const item = live.get(i)
+  live.delete(i)
+  item.job?.cancel()
+  item.layer?.cancel()
+  item.box.remove()
+  if (item.canvas) item.canvas.width = item.canvas.height = 0
+  item.page?.cleanup()
+}
+function close() {
+  if (stopped) return
+  stopped = true
+  for (const i of live.keys()) drop(i)
+  task.destroy()
+}
+addEventListener('pagehide',e=>{ if (!e.persisted) close() })
+addEventListener('pageshow',e=>{ if (e.persisted) schedule() })
+function dimensions(page) {
+  const {width,height} = page.getViewport({scale:1})
+  if (!(width>0 && height>0 && Number.isFinite(width+height))) throw Error('Invalid page size')
+  return {width,height}
+}
+function scale(size) {
+  return zoom || Math.max(1,innerWidth-2*gap)/size.width
+}
+function layout() {
+  total = gap
+  widest = innerWidth
+  positions = []
+  for (let i=0;i<doc.numPages;i++) {
+    const s = sizes[i] || sizes[0], k = scale(s)
+    const w = Math.min(100000,Math.max(1,s.width*k)), h = Math.min(100000,Math.max(1,s.height*k))
+    positions.push({top:total,w,h})
+    total += h+gap
+    widest = Math.max(widest,w+gap*2)
+  }
+  root.style.height = total+'px'
+  root.style.width = widest+'px'
+  for (const [i,item] of live) place(item.box,i)
+}
+function place(box,i) {
+  const {top,w,h} = positions[i]
+  box.style.cssText = 'top:'+top+'px;left:'+((widest-w)/2)+'px;width:'+w+'px;height:'+h+'px'
+}
+function at(y) {
+  let lo=0, hi=positions.length
+  while (lo+1<hi) {
+    const mid=(lo+hi)>>1
+    if (positions[mid].top<=y) lo=mid
+    else hi=mid
+  }
+  return lo
+}
+function update() {
+  scheduled=false
+  if (stopped || !positions) return
+  const first=at(scrollY+gap), last=Math.max(first,at(scrollY+innerHeight-1))
+  for (const i of live.keys()) if (i<first-1 || i>last+1) drop(i)
+  for (let i=first;i<=last;i++) show(i)
+  if (first>0) show(first-1)
+  if (last+1<positions.length) show(last+1)
+}
+function schedule() {
+  if (!scheduled && !stopped) { scheduled=true; requestAnimationFrame(update) }
+}
+function show(i) {
+  if (live.has(i)) return
+  const box=document.createElement('section')
+  box.setAttribute('data-page',i+1)
+  box.setAttribute('aria-label','Page '+(i+1))
+  place(box,i)
+  const item={box}
+  live.set(i,item)
+  const next=live.get(i+1)
+  root.insertBefore(box,next?.box || null)
+  draw(i,item).catch(()=>{ if(live.get(i)===item) box.setAttribute('data-error','render') })
+}
+async function draw(i,item) {
+  const current=()=>!stopped && live.get(i)===item
+  const page=await doc.getPage(i+1)
+  if (!current()) return
+  item.page=page
+  if (!sizes[i]) {
+    const size=sizes[i]=dimensions(page)
+    if (size.width!==sizes[0].width || size.height!==sizes[0].height) {
+      const anchor=at(scrollY+gap), delta=scrollY-positions[anchor].top
+      layout()
+      scrollTo(scrollX,positions[anchor].top+delta)
+      schedule()
+    }
+  }
+  const {w,h}=positions[i]
+  const view=page.getViewport({scale:Math.min(w/sizes[i].width,h/sizes[i].height)})
+  const factor=Math.min(devicePixelRatio||1,Math.sqrt(MAX_PIXELS/(w*h)),16384/w,16384/h)
+  const canvas=item.canvas=document.createElement('canvas')
+  canvas.width=Math.max(1,Math.floor(w*factor))
+  canvas.height=Math.max(1,Math.floor(h*factor))
+  canvas.setAttribute('aria-hidden','true')
+  item.box.append(canvas)
+  item.job=page.render({canvasContext:canvas.getContext('2d'),viewport:view,
+    transform:[canvas.width/view.width,0,0,canvas.height/view.height,0,0],annotationMode:AnnotationMode.ENABLE})
+  await item.job.promise
+  if (!current()) return
+  item.job=null
+  const text=document.createElement('div')
+  text.className='text'
+  text.style.setProperty('--total-scale-factor',view.scale)
+  text.style.setProperty('--min-font-size-inv','calc(1 / var(--min-font-size))')
+  item.box.append(text)
+  item.layer=new TextLayer({textContentSource:page.streamTextContent(),container:text,viewport:view})
+  text.style.width=text.style.height='100%'
+  await item.layer.render()
+  if (!current()) return
+  item.layer=null
+  const annotations=await page.getAnnotations()
+  if (!current()) return
+  for (const a of annotations) {
+    if (a.subtype!=='Link' || !a.url || !a.rect || !/^https?:\/\//i.test(a.url)) continue
+    const [x,y]=view.convertToViewportPoint(a.rect[0],a.rect[1])
+    const [u,v]=view.convertToViewportPoint(a.rect[2],a.rect[3])
+    const link=document.createElement('a')
+    link.href=a.url
+    link.rel='noreferrer'
+    link.referrerPolicy='no-referrer'
+    link.setAttribute('aria-label',a.url)
+    link.style.cssText='left:'+Math.min(x,u)+'px;top:'+Math.min(y,v)+'px;width:'+Math.abs(x-u)+'px;height:'+Math.abs(y-v)+'px'
+    link.addEventListener('click',e=>{ if (!e.isTrusted) e.preventDefault() })
+    item.box.append(link)
+  }
+}
+function reset(resize) {
+  if (stopped || !doc) return
+  const args=new URLSearchParams(location.hash.slice(1))
+  const n=Number(args.get('page')), percent=parseFloat(args.get('zoom'))
+  const old=positions ? at(scrollY+gap) : 0
+  const target=!resize && Number.isInteger(n) && n>0 ? Math.min(n,doc.numPages)-1 : old
+  zoom=percent>0 ? Math.min(10,Math.max(.1,percent/100)) : 0
+  for (const i of live.keys()) drop(i)
+  layout()
+  scrollTo(0,positions[target].top-gap)
+  update()
+}
+task.promise.then(async pdf=>{
+  if (stopped) return
+  if (pdf.numPages<1 || pdf.numPages>5000) throw Error('Page limit')
+  const first=await pdf.getPage(1)
+  if (stopped) return
+  sizes=[dimensions(first)]
+  doc=pdf
+  reset(false)
+  addEventListener('scroll',schedule)
+  addEventListener('resize',()=>reset(true))
+  addEventListener('hashchange',()=>reset(false))
+}).catch(()=>{
+  if (!stopped) { close(); root.textContent='Unable to display this PDF.' }
+})
+})"#
+}

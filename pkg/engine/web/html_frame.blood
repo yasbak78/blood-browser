@@ -72,15 +72,43 @@ priv fn frame_origin(h: Host, doc: u32) -> str {
 pub fn Host.is_boxed(h: Host, doc: u32) -> bool { doc < h.documents() && frame_view(h, doc).opaque_origin }
 
 priv fn frame_access(h: Host, a: u32, b: u32) -> bool {
-    if a == b || frame_principal(h, a) == frame_principal(h, b) { return true }
+    if a == b { return true }
+    // While sniffing, the response has arrived but may still acquire an opaque origin.
+    // Before headers a same-origin child has a separate, observable initial blank.
+    let pending: view View = frame_view(h, b)
+    if pending.sniffing { return false }
+    // A pending about:blank#fragment already inherits its creator. Apply the
+    // response guard only to a target with a principal of its own.
+    let principal = frame_principal(h, b)
+    if !pending.blank && pending.phase is .Requested && principal == b {
+        let url: view str = frame_tree(h, b).url
+        if !url.starts_with("http:") && !url.starts_with("https:") { return false }
+        if pending.parent == NO_SLOT || frame_origin(h, pending.parent) != frame_origin(h, b) { return false }
+    }
+    if frame_principal(h, a) == principal { return true }
     let origin = frame_origin(h, a)
     let other = frame_origin(h, b)
     if origin == "null" || other == "null" { return false }
     let x: view str = frame_view(h, frame_principal(h, a)).domain
-    let y: view str = frame_view(h, frame_principal(h, b)).domain
+    let y: view str = frame_view(h, principal).domain
     // Both have to have relaxed their origin, or neither.
     if x.is_empty() && y.is_empty() { return origin == other }
     x == y && origin[..origin.find(":") ?? 0] == other[..other.find(":") ?? 0]
+}
+
+// Most navigations never expose the initial document. Materialize it only when its
+// realm is needed, keeping the outstanding request separate from the script's URL.
+priv fn initial_frame_blank(mut h: Host) {
+    if h.view.parent == NO_SLOT || h.view.retired || h.view.blank || !(h.view.phase is .Requested) { return }
+    if !h.doc.url.starts_with("http:") && !h.doc.url.starts_with("https:") { return }
+    let up = h.view.parent
+    h.view.frame_url = std.mem.replace(mut h.doc.url, "about:blank")
+    h.view.blank = true
+    h.view.csp = h.parked[up].view.csp.clone()
+    h.view.referer_policy = h.parked[up].view.referer_policy.clone()
+    let parent: view dom.Document = h.parked[up].doc
+    h.doc.base_url = if parent.base_url.is_empty() { parent.url.clone() } else { parent.base_url.clone() }
+    let _ = bare_document(mut h.doc, "")
 }
 
 priv fn frame_for(mut rt: js.Runtime, n: base.NodeId) -> u32 {
@@ -151,6 +179,7 @@ priv fn retire_frame(mut h: Host, n: base.NodeId) {
     let held = !h.parked[child].view.scripts.loaded && !(h.parked[child].view.phase is .Failed)
     if held && h.view.pending > 0 { h.view.pending -= 1 }
     h.parked[child].view.retired = true
+    if h.parked[child].view.shape is .Pdf { h.parked[child].view.body = std.bytes.Bytes.new() }
     h.parked[child].view.refresh = .None
     h.parked[child].view.script_urls.clear()
     stop_workers_of(mut h, child)

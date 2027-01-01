@@ -55,7 +55,7 @@ test "objects: final response policy and unsupported content dispatch error" {
     let _ = p.wait_for_function("L.length===1", 1000)?
     assert p.evaluate("L.join()")? == "\"2\""
     let _ = p.evaluate("L=[];o.data='https://events.test/bin'")?
-    object_answer(mut p, "https://events.test/bin", "https://events.test/bin", "application/pdf", "%PDF-1.7")
+    object_answer(mut p, "https://events.test/bin", "https://events.test/bin", "application/pdf", "invalid PDF")
     let _ = p.wait_for_function("L.length===1", 1000)?
     assert p.evaluate("L.join()")? == "\"2\""
     }
@@ -101,8 +101,8 @@ test "objects: sniff missing Content-Type and reject unsupported bytes" {
     object_answer(mut p, "https://events.test/svg", "https://events.test/svg", "", "<svg xmlns='http://www.w3.org/2000/svg'/>")
     let _ = p.wait_for_function("L.length===2", 1000)?
     assert p.evaluate("L.join()==='1,3' && e.getSVGDocument()!==null")? == "true"
-    let _ = p.evaluate("o.data='https://events.test/pdf'")?
-    object_answer(mut p, "https://events.test/pdf", "https://events.test/pdf", "", "%PDF-1.7")
+    let _ = p.evaluate("o.data='https://events.test/binary'")?
+    object_answer(mut p, "https://events.test/binary", "https://events.test/binary", "", "\x01binary")
     let _ = p.wait_for_function("L.length===3", 1000)?
     assert p.evaluate("L.join()")? == "\"1,3,2\""
     }

@@ -6,6 +6,7 @@ namespace web
 pub enum Task {
     None
     Script(u32)
+    Pdf(Vec<u8>)
     Input(InputAction)
     Event { name: str, target: base.NodeId }
     Callback { kind: Callback, handle: u32, stamp_ms: f64 }

@@ -125,6 +125,12 @@ priv fn post_activate(mut rt: js.Runtime, a: Activation, allowed: bool, trusted:
         }
         "a" | "area" => {
             if rt.host.doc.has_attr(n, base.atom.HREF) && rt.host.resolve(ha(rt.host.doc, n, "href")) is .Some(url) {
+                if rt.host.view.shape is .Pdf {
+                    if trusted && (url.starts_with("https://") || url.starts_with("http://")) && !opens_tab(rt) {
+                        input_follow(mut rt, url, n, true)
+                    }
+                    return
+                }
                 if rt.host.doc.has_attr(n, base.atom.DOWNLOAD) && nav_object(rt).is_some() {
                     let name = base.own(ha(rt.host.doc, n, "download"))
                     if !(navigate_turn(mut rt, NavAsk { url: url.clone(), source: n, user: trusted, download: .Some(move name) }) ?? false) { return }

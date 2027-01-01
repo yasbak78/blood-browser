@@ -49,8 +49,10 @@ pub fn Host.on_event(mut h: Host, move ev: net.Event) {
     let cause = Cause {}
     let bound: Option<(u32, u32, u32, bool)> = .None
     let doc: u32 = 0
+    let document = false
     if h.loads.get_view(id) is .Some(p) {
         doc = p.doc
+        document = p.what is .Document
         if last && h.o.timings && h.settling && p.what is .Image(_) | .Font(_) | .Sheet(_) | .FontFile(_) {
             h.scheduler.paint_activity = now()
         }
@@ -74,6 +76,22 @@ pub fn Host.on_event(mut h: Host, move ev: net.Event) {
     }
     let back = h.at
     h.enter(doc)
+    if document && (ev is .Head | .Failed) && !h.view.frame_url.is_empty() && !h.view.retired {
+        // The parent may retain the blank document, its globals and its nodes.
+        // Commit the answer to a fresh document in the same browsing context.
+        let old = h.at
+        let url = std.mem.take(mut h.view.frame_url)
+        let hops = h.view.redirects
+        let from = std.mem.take(mut h.view.referrer)
+        let client = std.mem.replace(mut h.view.client, 0)
+        fresh_frame(mut h, hops, url, true)
+        h.doc.url = move url
+        h.view.referrer = move from
+        h.view.client = client
+        if h.services.control.remove(old) is .Some(reg) { h.services.control.insert(h.at, reg) }
+        let next = h.at
+        if h.loads.index_of_opt(id) is .Some(i) { h.loads.with_value_mut(i, { mut p => p.doc = next }) }
+    }
     match move ev {
         .Head { head, .. } => on_head(mut h, id, move head)
         .Data { bytes, .. } => on_data(mut h, bytes)
@@ -165,7 +183,7 @@ priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
         h.view.referer_policy = net.response_referrer_policy(head.headers)
     }
     // The header asks for the same as `<meta http-equiv=refresh>`, and comes before one.
-    if !attached && parse_refresh(header(head, "refresh")) is .Some(r) {
+    if !attached && kind != "application/pdf" && parse_refresh(header(head, "refresh")) is .Some(r) {
         declare_refresh(mut h, r)
     }
     h.view.head = .Some(move head)
@@ -203,14 +221,21 @@ priv fn take_type(mut h: Host, kind: str, charset: str) {
     h.view.shape = if is_feed(kind) { .Text } else { shape }
     h.view.phase = .Loading
     h.doc.content_type = if is_feed(kind) { "text/plain" } else { base.own(kind) }
+    if shape is .Pdf { pdf_policy(mut h) }
     if shape is .Html { begin_parse(mut h, charset) }
     h.view.charset = base.own(charset)
 }
 
 priv fn on_data(mut h: Host, bytes: [u8]) {
     if h.view.phase is .Failed || h.view.barred { return }
-    if h.view.sniffing {
+    if h.view.sniffing || h.view.shape is .Pdf {
+        if !pdf_fits(h.view.body.len(), bytes.len()) {
+            h.view.barred = true
+            fail_document(mut h, .Unsupported, "PDF exceeds 64 MiB")
+            return
+        }
         h.view.body.push_bytes(bytes)
+        if !h.view.sniffing { return }
         if h.view.body.len() < 1445 { return }
         sniffed(mut h)
         return
@@ -411,6 +436,10 @@ priv fn on_failed(mut h: Host, move p: Pending, kind: net.ErrorKind, message: st
 /// The current document can't be shown. The page itself fails. A frame gets a document that says so, of an
 /// origin of its own: its element hears `load` as for any other, and learns no more.
 priv fn fail_document(mut h: Host, kind: LoadFail, message: str) {
+    if h.view.shape is .Pdf || h.view.sniffing {
+        h.view.body = std.bytes.Bytes.new()
+        h.view.sniffing = false
+    }
     h.view.parser.clear()
     if h.view.parent != NO_SLOT && !h.view.retired {
         // Objects and embeds report failed loads, including an unsupported sniffed type.
@@ -491,6 +520,7 @@ priv fn build_document(mut h: Host) {
                 return
             }
         }
+        .Pdf => { pdf_document(mut h, move body); return }
         .Image => image_document(mut h, std.bytes.Bytes.into_vec(move body))
         _ => {
             let mime = h.doc.content_type.clone()

@@ -458,6 +458,10 @@ pub fn Page.keep_window(mut p: Page, url: str, headers: Vec<net.Header>) -> bool
     // Distinct opaque origins both serialize as "null".
     let origin = frame_origin(p.host, doc)
     if origin == "null" || origin != to.origin() { return false }
+    // A viewer must never run in a realm an opener could have modified. A response
+    // without a type can still turn out to be a PDF when the first bytes arrive.
+    let (mime, _) = net.document_type(headers)
+    if mime.is_empty() || mime == "application/pdf" { return false }
     if !p.host.tools.no_policies && csp_opaque_origin(headers) { return false }
     let how = p.host.view.arrival
     let from = p.host.doc.url.clone()

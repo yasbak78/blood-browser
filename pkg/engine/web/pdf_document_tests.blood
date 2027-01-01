@@ -1,0 +1,207 @@
+namespace web
+
+priv fn pdf_test_head(url: str, mime: str, attachment: bool = false) -> net.Head {
+    let fields: Vec<net.Header> = [net.Header { name: "content-type", value: base.own(mime) }]
+    if attachment { fields.push(net.Header { name: "content-disposition", value: "Attachment; filename=test.pdf" }) }
+    net.Head { status: 200, status_text: "OK", url: base.own(url), redirected: true, headers: move fields, protocol: "h2" }
+}
+
+priv fn pdf_test_start(mut h: Host, mime: str, attachment: bool = false) -> net.ReqId {
+    h.o.scripts = true
+    h.io.tap.mode = .Hold
+    h.navigate("https://host.test/start", "")
+    let id = h.io.tap.held[0].0
+    assert h.io.withhold(id)
+    h.on_event(.Head { id, head: pdf_test_head("https://files.test/end.pdf", mime, attachment) })
+    id
+}
+
+test "PDF: route by response type and respect attachment and explicit text" {
+    assert !document_download(pdf_test_head("https://host.test/a", "application/pdf"))
+    assert document_download(pdf_test_head("https://host.test/a", "application/pdf", true))
+    assert document_download(pdf_test_head("https://host.test/a", "application/octet-stream"))
+    let h = Host.offline()?
+    defer h.close()
+    let id = pdf_test_start(mut h, "Application/PDF; charset=binary")
+    assert h.view.shape is .Pdf && h.view.opaque_origin && h.doc.url == "https://files.test/end.pdf"
+    h.on_event(.Done { id, bytes: std.bytes.of_str("%PDF-1.7\n%%EOF\n") })
+    assert h.view.self_made && h.view.phase is .Interactive && !h.view.body.is_empty()
+    assert !h.view.csp.is_empty() && h.view.no_popups && h.view.no_forms
+    let file = Host.offline()?
+    defer file.close()
+    let _ = pdf_test_start(mut file, "application/pdf", true)
+    assert file.view.phase is .Failed && !(file.view.shape is .Pdf)
+    let text = Host.offline()?
+    defer text.close()
+    let tid = pdf_test_start(mut text, "text/plain")
+    text.on_event(.Done { id: tid, bytes: std.bytes.of_str("%PDF-1.7\n%%EOF") })
+    assert text.view.shape is .Text && !text.view.opaque_origin
+}
+
+test "PDF: accept repairable bytes on Done and reject a late signature" {
+    assert pdf_complete("prefix%PDF-1.7") && pdf_complete("%PDF-1.7\nno marker") && !pdf_complete("invalid")
+    let padded = std.bytes.Bytes.new()
+    for _i in 0..1019 { padded.push_byte(' ') }
+    padded.push_str("%PDF-1.6\n%%EOF")
+    for _i in 0..2048 { padded.push_byte('x') }
+    assert pdf_complete(padded)
+    let outside = std.bytes.Bytes.new()
+    for _i in 0..1024 { outside.push_byte(' ') }
+    outside.push_str("%PDF-1.6")
+    assert !pdf_complete(outside)
+}
+
+test "PDF: wrong signature, interrupted transfer and size limit" {
+    assert pdf_fits(67108863, 1) && !pdf_fits(67108864, 1) && !pdf_fits(0, 67108865)
+    for body in ["<script>alert(1)</script>%%EOF", ""] {
+        let h = Host.offline()?
+        defer h.close()
+        let id = pdf_test_start(mut h, "application/pdf")
+        h.on_event(.Done { id, bytes: std.bytes.of_str(body) })
+        assert h.view.phase is .Failed && h.view.body.is_empty()
+    }
+    let cut = Host.offline()?
+    defer cut.close()
+    let id = pdf_test_start(mut cut, "application/pdf")
+    cut.on_event(.Data { id, bytes: std.bytes.of_str("%PDF-1.7\n%%EOF") })
+    cut.on_event(.Failed { id, kind: .Connect, message: "cut short" })
+    assert cut.view.phase is .Failed && cut.view.body.is_empty()
+}
+
+test "PDF: each embedded document has a separate principal and navigation retires it" {
+    let h = Host.offline()?
+    defer h.close()
+    h.o.scripts = true
+    h.io.tap.mode = .Hold
+    h.set_content("<embed type='application/pdf' src='/a'><iframe sandbox='allow-scripts allow-same-origin' src='/b'></iframe>", "https://host.test/")
+    assert h.documents() == 3 && h.io.tap.held.len() == 2
+    for i in [1u32, 2] {
+        let id = h.io.tap.held[0].0
+        assert h.io.withhold(id)
+        h.on_event(.Head { id, head: pdf_test_head("https://host.test/redirect.pdf", "application/pdf") })
+        h.on_event(.Done { id, bytes: std.bytes.of_str("%PDF-1.7\n%%EOF") })
+        assert frame_view(h, i).shape is .Pdf && frame_view(h, i).opaque_origin
+        assert !frame_access(h, 0, i) && !frame_access(h, i, 0)
+    }
+    h.enter(1)
+    assert saves_answer(h, pdf_test_head("https://host.test/x", "application/pdf", true))
+    h.view.no_downloads = true
+    assert !saves_answer(h, pdf_test_head("https://host.test/x", "application/pdf", true))
+    h.enter(0)
+    assert !frame_access(h, 1, 2) && !frame_access(h, 2, 1)
+    let owner = frame_view(h, 2).owner
+    retire_frame(mut h, owner)
+    assert frame_view(h, 2).retired && frame_view(h, 2).body.is_empty()
+    assert !frame_view(h, 1).retired && !frame_view(h, 1).body.is_empty()
+}
+
+test "PDF: sandbox without scripts does not acquire a viewer script" {
+    let h = Host.offline()?
+    defer h.close()
+    h.o.scripts = true
+    h.io.tap.mode = .Hold
+    h.set_content("<iframe sandbox src='/p'></iframe>", "https://host.test/")
+    let id = h.io.tap.held[0].0
+    assert h.io.withhold(id)
+    h.on_event(.Head { id, head: pdf_test_head("https://files.test/p", "application/pdf") })
+    h.on_event(.Done { id, bytes: std.bytes.of_str("%PDF-1.7\n%%EOF") })
+    assert frame_view(h, 1).sandbox_scripts && frame_view(h, 1).body.is_empty()
+}
+
+test "PDF: parent can use the pending blank but never the same-site response" {
+    provide { jsjit.RunGenerated.Off } {
+        for mime in ["application/pdf", ""] {
+            let p = input_page("<title>parent</title>")?
+            defer p.close()
+            p.host.io.tap.mode = .Hold
+            let url = "https://events.test/child"
+            let _ = p.evaluate("var f=document.createElement('iframe'); f.src='/child'; document.body.appendChild(f); var initial=f.contentDocument, w=f.contentWindow; w.marker=17; initial.body.textContent='blank'")?
+            assert p.evaluate("initial.URL==='about:blank' && w.document===initial && w.marker===17 && initial.body.textContent==='blank'")? == "true"
+            let old = 1u32
+            let owner = frame_view(p.host, old).owner
+            let id = object_held(p.host, url)
+            assert id.raw != 0 && p.host.io.withhold(id)
+            p.host.on_event(.Head { id, head: pdf_test_head(url, mime) })
+            let doc = p.host.view.frames.lookup(owner.ix) ?? NO_SLOT
+            assert doc != NO_SLOT && doc != old && frame_view(p.host, old).retired
+            assert !frame_access(p.host, 0, doc) && frame_view(p.host, doc).scripts.realm == NO_SLOT
+            p.host.on_event(.Done { id, bytes: std.bytes.of_str("%PDF-1.7") })
+            assert frame_view(p.host, doc).shape is .Pdf && !frame_access(p.host, 0, doc)
+            assert p.evaluate("f.contentDocument===null && f.contentWindow===w && (()=>{try{void w.document;return false}catch(e){return true}})()")? == "true"
+        }
+    }
+}
+
+test "PDF: an observed initial blank does not block an ordinary same-origin HTML response" {
+    provide { jsjit.RunGenerated.Off } {
+        let p = input_page("<title>parent</title>")?
+        defer p.close()
+        p.host.io.tap.mode = .Hold
+        let url = "https://events.test/page"
+        assert p.evaluate("var f=document.createElement('iframe'); f.src='/page'; document.body.appendChild(f); var w=f.contentWindow; w.document.URL==='about:blank' && !!w.document.body")? == "true"
+        object_answer(mut p, url, url, "text/html", "<p>answer</p>")
+        assert p.evaluate("f.contentWindow===w && f.contentDocument===w.document && w.document.body.textContent==='answer'")? == "true"
+    }
+}
+
+test "PDF: the initial blank never carries into a failed response or relaxes the sandbox" {
+    provide { jsjit.RunGenerated.Off } {
+        for failed in [true, false] {
+            let p = input_page("<title>parent</title>")?
+            defer p.close()
+            p.host.io.tap.mode = .Hold
+            let url = "https://events.test/p"
+            let _ = p.evaluate("var f=document.createElement('iframe'); f.setAttribute('sandbox','allow-same-origin'); f.src='/p'; document.body.appendChild(f); f.contentWindow.marker=17; f.removeAttribute('sandbox')")?
+            let owner = frame_view(p.host, 1).owner
+            if failed {
+                let id = object_held(p.host, url)
+                assert id.raw != 0 && p.host.io.withhold(id)
+                p.host.on_event(.Failed { id, kind: .Connect, message: "no headers" })
+            } else {
+                object_answer(mut p, url, url, "application/pdf", "%PDF-1.7")
+            }
+            let doc = p.host.view.frames.lookup(owner.ix) ?? NO_SLOT
+            assert doc != NO_SLOT && doc != 1 && frame_view(p.host, 1).retired
+            assert frame_view(p.host, doc).sandbox_scripts && frame_view(p.host, doc).body.is_empty()
+            assert frame_view(p.host, doc).scripts.realm == NO_SLOT && !frame_access(p.host, 0, doc)
+            if failed { assert frame_view(p.host, doc).error.is_some() }
+            else { assert frame_view(p.host, doc).shape is .Pdf }
+        }
+    }
+}
+
+test "PDF: no opener-installed script can survive an inline or undecided response" {
+    provide { jsjit.RunGenerated.Off } {
+        let p = input_page("<title>opener</title>")?
+        defer p.close()
+        let _ = p.evaluate("var w=open('/file');w.marker=17")?
+        let doc = p.host.tops[1].doc
+        p.host.enter(doc)
+        let url = "https://events.test/file"
+        assert p.host.view.blank && p.host.view.scripts.realm != NO_SLOT
+        assert !p.keep_window(url, [net.Header { name: "content-type", value: "application/pdf" }])
+        assert !p.keep_window(url, [])
+        assert p.keep_window(url, [net.Header { name: "content-type", value: "text/html" }])
+        p.host.enter(0)
+    }
+}
+
+test "PDF: sniff only when no explicit type was supplied and release failed transfers" {
+    let h = Host.offline()?
+    defer h.close()
+    let id = pdf_test_start(mut h, "")
+    h.on_event(.Data { id, bytes: std.bytes.of_str("%PD") })
+    h.on_event(.Done { id, bytes: std.bytes.of_str("F-1.7\n%%EOF") })
+    assert h.view.shape is .Pdf && h.view.opaque_origin && h.view.self_made
+}
+
+test "PDF: bundled resources inflate from individual exact names only" {
+    assert pdf_unpack("build/pdf.min.mjs").len() > 450000
+    assert pdf_unpack("build/pdf.worker.min.mjs").len() > 1200000
+    assert !pdf_unpack("standard_fonts/LiberationSans-Regular.ttf").is_empty()
+    assert !pdf_unpack("cmaps/78-H.bcmap").is_empty()
+    assert pdf_unpack("wasm/jbig2_nowasm_fallback.js").len() > 130000
+    assert pdf_unpack("wasm/openjpeg_nowasm_fallback.js").len() > 330000
+    assert pdf_unpack("wasm/quickjs-eval.js").is_empty()
+    assert pdf_unpack("cmaps/../LICENSE").is_empty()
+}

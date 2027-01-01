@@ -224,9 +224,7 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) needs { jsjit.RunG
         nav_failed(mut c, mut p, "net::ERR_TOO_MANY_REDIRECTS")
         return
     }
-    let attached = std.text.trim_view(web.header(head, "content-disposition"))
-    let download = std.text.eq_ignore_ascii_case(attached[..attached.find(";") ?? attached.len()].trim(), "attachment")
-    if head.status == 204 || head.status == 205 || download || net.download_type(head.headers) {
+    if head.status == 204 || head.status == 205 || web.document_download(head) {
         // Chrome shows its error page for a file that comes with an HTTP error, and downloads nothing.
         if head.status < 200 || head.status > 299 {
             request_failed(mut c, nav.req, "net::ERR_INVALID_RESPONSE", false)
@@ -659,8 +657,7 @@ priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, respons
     let loader = std.mem.take(mut c.frames[frame].pending_loader)
     let start_ns = c.frames[frame].pending_start
     if response is .Some(head) && head.status != 204 && head.status != 205 {
-        let field = web.header(head, "content-disposition")
-        if std.text.eq_ignore_ascii_case(field[..field.find(";") ?? field.len()].trim(), "attachment") || net.download_type(head.headers) {
+        if web.document_download(head) {
             if head.status < 200 || head.status > 299 {
                 if seq != 0 && seq == c.tools.seq { c.tools.refused = head.status }
                 request_failed(mut c, id.raw, "net::ERR_INVALID_RESPONSE", false)

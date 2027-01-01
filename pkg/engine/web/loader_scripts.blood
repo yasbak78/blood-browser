@@ -312,6 +312,10 @@ priv fn script_tasks(mut p: Page) -> bool needs { jsjit.RunGenerated } {
         if p.host.view.scripts.opens != opens { continue }
         if p.host.view.phase is .Interactive && !p.host.view.scripts.dom_ready {
             let root = p.host.doc.root
+            if p.host.view.shape is .Pdf && p.host.view.body.len() != 0 {
+                let body = std.mem.replace(mut p.host.view.body, std.bytes.Bytes.new())
+                let _ = dispatch(mut p, .Pdf(std.bytes.Bytes.into_vec(move body)))
+            }
             if !p.host.view.scripts.interactive {
                 p.host.view.scripts.interactive = true
                 fire(mut p, "readystatechange", root)

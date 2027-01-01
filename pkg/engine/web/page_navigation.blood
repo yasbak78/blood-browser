@@ -132,33 +132,44 @@ priv fn page_event(mut p: Page, move ev: net.Event) needs { jsjit.RunGenerated }
 
 /// Put a new empty document in the frame of the current one, and enter it.
 priv fn replace_frame(mut p: Page, redirects: u32, url: str) needs { jsjit.RunGenerated } {
-    // Keep the old realm's node ids separate from the replacement. Transfer
-    // its pending parent load rather than finishing the parent twice.
     let old = p.host.at
     farewell(mut p, old)
-    let v = View.new(p.host.o, p.host.view.size)
-    v.parent = p.host.view.parent
-    v.owner = p.host.view.owner
-    v.depth = p.host.view.depth
-    v.context = p.host.view.context
+    fresh_frame(mut p.host, redirects, url)
+}
+
+priv fn fresh_frame(mut h: Host, redirects: u32, url: str, committing: bool = false) {
+    // Keep the old realm's node ids separate from the replacement. Transfer
+    // its pending parent load rather than finishing the parent twice.
+    let old = h.at
+    let v = View.new(h.o, h.view.size)
+    v.parent = h.view.parent
+    v.owner = h.view.owner
+    v.depth = h.view.depth
+    v.context = h.view.context
     v.redirects = redirects
     // Preserve restrictions before the old frame URL is replaced.
-    v.secure_context = p.host.view.secure_context || mixed_client(p.host).starts_with("https:")
-    v.creator = p.host.view.initiator
-    if v.creator != NO_SLOT && frame_view(p.host, v.creator).retired { v.creator = NO_SLOT }
-    let held = !p.host.view.scripts.loaded
+    v.secure_context = h.view.secure_context || mixed_client(h).starts_with("https:")
+    v.creator = h.view.initiator
+    if v.creator != NO_SLOT && frame_view(h, v.creator).retired { v.creator = NO_SLOT }
+    let held = !h.view.scripts.loaded
     let parent = v.parent
     let owner = v.owner
-    frame_sandbox(mut v, frame_view(p.host, parent), frame_tree(p.host, parent), owner)
-    let how = p.host.view.arrival
-    let from = p.host.doc.url.clone()
-    let blank = p.host.view.blank
-    p.host.view.phase = .Empty
-    for d in family(p.host, old) { end_document(mut p.host, d) }
-    let ix = p.host.add_document(move v)
-    p.host.enter(parent)
-    p.host.view.frames.insert(owner.ix, ix)
-    if !held { p.host.view.pending += 1 }
-    journal_arrive(mut p.host, ix, how, from, blank, url, .None)
-    p.host.enter(ix)
+    if committing {
+        // This request already captured the container restrictions when it started.
+        // Inherit that snapshot even if the parent changed the attribute meanwhile.
+        sandbox_frame(mut v, h.view, false, "")
+    } else {
+        frame_sandbox(mut v, frame_view(h, parent), frame_tree(h, parent), owner)
+    }
+    let how = h.view.arrival
+    let from = h.doc.url.clone()
+    let blank = h.view.blank
+    h.view.phase = .Empty
+    for d in family(h, old) { end_document(mut h, d) }
+    let ix = h.add_document(move v)
+    h.enter(parent)
+    h.view.frames.insert(owner.ix, ix)
+    if !held { h.view.pending += 1 }
+    journal_arrive(mut h, ix, how, from, blank, url, .None)
+    h.enter(ix)
 }
