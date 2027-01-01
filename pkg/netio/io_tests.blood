@@ -236,6 +236,7 @@ test "a page with a relay sends the name, looks up nothing and obeys the answer"
             let c = io.conn_open(NONE, "site.test", 80, false, NONE)
             assert io.lookups.is_empty_linear()
             let peer = std.sys.Net.accept_nonblocking(relay)?
+            defer std.sys.Net.close_quiet(move peer)
             if io.conns[c.to_u64()].stage == .Dialing { io.conn_event(c, 0, io.conns[c.to_u64()].gen, false, true) }
             assert io.conns[c.to_u64()].stage == .Relay
             let sent = std.bytes.Bytes.new()
@@ -248,7 +249,6 @@ test "a page with a relay sends the name, looks up nothing and obeys the answer"
             io.conn_event(c, MAIN_ATTEMPT.to_u32(), io.conns[c.to_u64()].gen, true, false)
             assert io.conns[c.to_u64()].live == open
             if open { assert io.conns[c.to_u64()].stage == .Ready }
-            std.sys.Net.close_quiet(move peer)
         }
     }
 }
