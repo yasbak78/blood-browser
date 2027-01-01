@@ -55,7 +55,7 @@ priv fn request_block(value: str) -> net.RequestBlock fails { ApiError } {
 
 /// Only these launch switches also consume a value in the next argument.
 priv fn launch_takes_value(name: str) -> bool {
-    name is "--port" | "--remote-debugging-port" | "--host" | "--token" | "--max-clients" | "--window-size" | "--user-agent" | "--proxy-server" | "--page-memory-mb" | "--allow-origin" | "--allow-local-port" | "--settle-ms"
+    name is "--port" | "--remote-debugging-port" | "--host" | "--token" | "--max-clients" | "--window-size" | "--user-agent" | "--proxy-server" | "--page-memory-mb" | "--allow-origin" | "--allow-local-port" | "--settle-ms" | "--ca-file"
 }
 
 /// Chrome's flags that mean something here. The many others it takes are accepted and ignored: launchers
@@ -158,6 +158,7 @@ priv fn cdp_config(args: [str], secret: str) -> CdpConfig fails { ApiError } {
             "--no-proxy-server" => no_proxy_server = true
             "--proxy-bypass-list" => c.page.no_proxy = value
             "--host-resolver-rules" => c.page.host_rules = value
+            "--ca-file" => c.page.ca_files.push(value)
             "--ignore-certificate-errors" => c.page.insecure = true
             "--cdp" | "--webdriver" => {}
             // Of ours a wrong name is a mistake; Chrome's are too many to know.

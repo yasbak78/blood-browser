@@ -121,6 +121,8 @@ pub struct Job {
     pub browser_proxy: bool = false
     pub host_rules: str = ""
     pub insecure: bool = false
+    /// PEM files whose certificates are trusted like the system's. Not a field of the HTTP API: they are read here.
+    pub ca_files: Vec<str> = []
     pub allow_private: bool = true
     pub allow_file: bool = true
     /// The only origins the page may contact, in the form `exact_origin` gives. Empty for all.

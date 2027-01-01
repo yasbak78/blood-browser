@@ -55,6 +55,7 @@ Browser control server, separate from the rendering API.
   --proxy-server=URL  Proxy for page requests
   --no-proxy-server  Disable proxying, overriding --proxy-server
   --proxy-bypass-list=HOSTS  Hosts that skip the proxy
+  --ca-file=FILE  Also trust the certificates in this PEM file (repeatable)
   --ignore-certificate-errors  Skip certificate verification
 """
 

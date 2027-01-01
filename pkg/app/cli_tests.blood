@@ -11,6 +11,28 @@ test "page options and parallel URLs" {
     }
 }
 
+test "certificate files are read before the page is" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("browser-ca")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let good = tmp.join("ca.pem")?
+        let empty = tmp.join("empty.pem")?
+        let invalid = tmp.join("invalid.pem")?
+        let good_pem: [u8] = b"-----BEGIN CERTIFICATE-----\nMIIBojCCAUigAwIBAgIUdm33QwekxaXCs/PdfF+YfMPNxuMwCgYIKoZIzj0EAwIwLzETMBEGA1UECgwKQmxvb2QgVGVzdDEYMBYGA1UEAwwPQmxvb2QgVGVzdCBSb290MB4XDTI0MDEwMTAwMDAwMFoXDTQwMDEwMTAwMDAwMFowLzETMBEGA1UECgwKQmxvb2QgVGVzdDEYMBYGA1UEAwwPQmxvb2QgVGVzdCBSb290MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4mqAxXkVxuspP1AkvduzB9Dkib9KJskCYH+6u/kPS+ibwIdIt+XPkthlUidTDq66A5BFLL6nfzT3BjRan4oH46NCMEAwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwHQYDVR0OBBYEFPc+hROtaWgUfLWpnwTwXDfy0sQ5MAoGCCqGSM49BAMCA0gAMEUCIQCs28GIYwC5jGXOfZ7btD41thQTdBgQ/nxmMgNPWdSLBwIgFSTVZ1zW71VJ3h3cwczA+a42iauPR/A47oqABAj2jGE=\n-----END CERTIFICATE-----\n"
+        std.sys.Fs.write(good, std.slice.to_vec(good_pem))?
+        std.sys.Fs.write(empty, b"nothing")?
+        std.sys.Fs.write(invalid, b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")?
+        let b = batch(.Html, cli.matches(page_spec(), ["localhost", "--ca-file", good.clone(), "--ca-file=$good"])?)?
+        assert b.job.ca_files == [good.clone(), good.clone()] && net_config(b.job)?.ca_files.len() == 2
+        let without: Option<Batch> = try batch(.Html, cli.matches(page_spec(), ["localhost", "--ca-file", empty.clone()])?)
+        assert without is .None
+        let bad_pem: Option<Batch> = try batch(.Html, cli.matches(page_spec(), ["localhost", "--ca-file", invalid.clone()])?)
+        assert bad_pem is .None
+        let missing: Option<Batch> = try batch(.Html, cli.matches(page_spec(), ["localhost", "--ca-file", "$good.none"])?)
+        assert missing is .None
+    }
+}
+
 test "blocked hosts mean the same as over HTTP" {
     provide { std.sys.Host } {
         let b = batch(.Markdown, cli.matches(page_spec(), ["example.test", "--block-hosts", "Ads.example, stats.example,", "--block", "image", "--block-hosts", "*.cdn.example"])?)?
@@ -332,6 +354,8 @@ test "Chrome print-to-pdf flags translate to native PDF defaults" {
     assert translated == ["pdf", "-o", "invoice.pdf", "file:///tmp/invoice.html", "--print-background"]
     let .Some(default_path) = chrome_pdf_args(["--print-to-pdf", "--disable-gpu", "file:///tmp/invoice.html"])? else { assert false; return }
     assert default_path == ["pdf", "-o", "output.pdf", "file:///tmp/invoice.html", "--header-footer", "--print-background"]
+    assert chrome_pdf_args(["--ca-file", "a.pem", "--print-to-pdf=check.pdf", "--no-pdf-header-footer", "--ca-file=b.pem", "https://site.test/"])? == .Some(["pdf", "-o", "check.pdf", "--ca-file=a.pem", "--ca-file=b.pem", "https://site.test/", "--print-background"])
+    assert chrome_pdf_args(["--ca-file", "--print-to-pdf", "about:blank"])?.is_none()
     assert chrome_pdf_args(["--headless", "file:///tmp/invoice.html"])?.is_none()
     assert (try chrome_pdf_args(["--print-to-pdf="])).is_err()
     assert chrome_pdf_args(["pdf", "--html", "--print-to-pdf"])?.is_none()
@@ -350,6 +374,8 @@ test "Chrome PDF launches keep the network flags" {
     assert job.proxy == "http://p.test:80" && job.no_proxy == ["a.test", "b.test"] && job.user_agent == "X/1"
     assert job.accept_language == "" && job.host_rules == "MAP a.test 127.0.0.1" && job.insecure
     assert net_config(job)?.browser_proxy && !net_config(Job {})?.browser_proxy
+    set_network(mut job, chrome_network(["--ca-file", "a.pem", "--print-to-pdf", "--ca-file=b.pem", "--proxy-server=http://p.test:80", "https://site.test/"])?)
+    assert job.ca_files == ["a.pem", "b.pem"] && job.proxy == "http://p.test:80"
     assert (try chrome_network(["--proxy-server=bogus://x", "--print-to-pdf"])).is_err()
     assert chrome_network(["--no-proxy-server", "--proxy-server=bogus://x", "--print-to-pdf"])?.proxy == ""
     assert chrome_network(["--window-size", "--proxy-server=bogus://x", "--print-to-pdf", "--", "--proxy-server=bogus://x"])?.proxy == ""

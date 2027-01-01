@@ -240,6 +240,7 @@ priv fn set_network(mut job: Job, config: CdpPageConfig) {
     job.browser_proxy = true
     if config.no_proxy != "" { job.no_proxy = config.no_proxy.replace(",", ";").split(";") }
     job.host_rules = config.host_rules.clone()
+    job.ca_files = config.ca_files.clone()
     job.insecure = config.insecure || config.browser_insecure
 }
 

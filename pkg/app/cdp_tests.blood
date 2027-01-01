@@ -3,6 +3,7 @@ namespace app
 test "Chrome's command line is understood, and unknown flags are let through" {
     let c = cdp_config(["--headless=new", "--no-sandbox", "--remote-debugging-port=0", "--window-size=640,480", "--user-agent=X/1", "--ignore-certificate-errors", "--some-new-flag=1", "about:blank"], "")?
     assert c.port == 0 && c.page.width == 640 && c.page.height == 480 && c.page.user_agent == "X/1" && c.page.insecure && c.first_page
+    assert cdp_config(["serve", "--cdp", "--ca-file", "a.pem", "--ca-file=b.pem"], "")?.page.ca_files == ["a.pem", "b.pem"]
     let p = cdp_config(["--remote-debugging-pipe", "--no-startup-window"], "")?
     assert p.pipe && !p.first_page && page_options_of(p.page).frame_ns > 16_000_000
     assert page_options_of(cdp_config(["serve", "--cdp", "--disable-frame-rate-limit"], "")?.page).frame_ns == FAST_FRAME_NS

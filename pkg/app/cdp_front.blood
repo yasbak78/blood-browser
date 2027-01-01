@@ -167,6 +167,7 @@ priv struct CdpPageConfig {
     language: str = ""
     proxy: str = ""
     no_proxy: str = ""
+    ca_files: Vec<str> = []
     insecure: bool = false
     browser_insecure: bool = false
     /// May clients read files of this machine, for uploads and `file:` pages, and write downloads?

@@ -19,6 +19,21 @@ pub const MAX_PIXELS: f64 = 67_108_864.0
 
 priv fn bad(message: str) -> ApiError { ApiError { status: 400, code: "bad_request", message: base.own(message) } }
 
+/// A wrong file would only show as a refused certificate later.
+priv fn check_ca_files(files: [str]) needs { std.sys.Fs } fails { ApiError } {
+    for path in files {
+        // A page process has another current folder.
+        if std.os.target() is .Windows && !(path.len() > 2 && path.byte(1) == ':') { fail bad("--ca-file needs a full path such as C:\\certs\\root.pem, not $path") }
+        let pem = std.sys.Fs.read(path) catch { _ => fail bad("can't read the certificate file $path") }
+        let roots = tls.TrustStore.new()
+        let count: u64 = 0
+        for der in net.pem_certificates(pem) {
+            if (try roots.insert_der(der)).is_ok() { count += 1 }
+        }
+        if count == 0 { fail bad("there is no valid PEM certificate in $path") }
+    }
+}
+
 /// The names a request body or query may use, for error messages.
 const FIELDS: [str; 61] = [
     "url", "html", "json", "session", "timeout_ms", "settle_ms", "wait_until", "wait_for", "wait_function", "delay_ms", "advance_ms", "actions", "outputs"

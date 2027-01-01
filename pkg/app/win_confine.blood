@@ -159,6 +159,7 @@ priv fn grant(mut f: Front, at: u64, move g: FileGrant) needs { Sys } {
 priv fn lend_files(f: Front, t: u64) needs { Sys } {
     if !(std.os.target() is .Windows) { return }
     lend_locals(f, t)
+    for path in f.cfg.page.ca_files { let _ = Sys.win_grant_file(f.targets[t].pid, path, 0) }
     for g in f.targets[t].grants { let _ = Sys.win_grant_file(f.targets[t].pid, g.path, if g.tree { 1 } else { 0 }) }
 }
 
@@ -182,14 +183,39 @@ priv fn note_local(mut f: Front, at: u64, url: str) needs { Sys } {
     if f.targets[t].pid <= 0 { f.targets[t].locals_open = site.is_some(); return }
     let _ = Sys.win_net_drop(f.targets[t].pid)
     if site is .Some(s) { let _ = Sys.win_net_allow(f.targets[t].pid, s.0, s.1.to_i32()) }
+    lend_proxies(f, t)
 }
 
 /// A process gets what its target's client opened, and keeps nothing of the page it had before.
 priv fn lend_locals(f: Front, t: u64) needs { Sys } {
     if !(std.os.target() is .Windows) || f.targets[t].pid <= 0 { return }
     let _ = Sys.win_net_drop(f.targets[t].pid)
+    lend_proxies(f, t)
     if !f.targets[t].locals_open { return }
     for s in f.targets[t].locals { let _ = Sys.win_net_allow(f.targets[t].pid, s.0, s.1.to_i32()) }
+}
+
+/// The proxy its client chose may be on this PC or the private network.
+priv fn lend_proxies(f: Front, t: u64) needs { Sys } {
+    let text = f.cfg.page.proxy.clone()
+    if find_context(f, f.targets[t].ctx) is .Some(c) && f.contexts[c].proxy != "" { text = f.contexts[c].proxy.clone() }
+    for p in proxy_addresses(text) { let _ = Sys.win_net_allow(f.targets[t].pid, p.0, p.1.to_i32()) }
+}
+
+priv fn proxy_addresses(text: str) -> Vec<(str, u16)> {
+    let out: Vec<(str, u16)> = []
+    if text == "" { return out }
+    let trial = net.Config {}
+    set_proxies(mut trial, text) catch { _ => return out }
+    if trial.proxy is .Some(p) { out.push((net.bare_host(p.host), p.port)) }
+    if trial.secure_proxy is .Some(p) { out.push((net.bare_host(p.host), p.port)) }
+    out
+}
+
+test "a page may reach the proxies its client chose" {
+    assert proxy_addresses("http://127.0.0.1:8080") == [("127.0.0.1", 8080u16)]
+    assert proxy_addresses("http=proxy.test:81;https=10.0.0.2:82") == [("proxy.test", 81u16), ("10.0.0.2", 82)]
+    assert proxy_addresses("").is_empty() && proxy_addresses("bogus://x").is_empty()
 }
 
 test "only an address nobody else's name server decides counts as local" {
