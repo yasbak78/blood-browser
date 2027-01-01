@@ -39,7 +39,8 @@ typedef struct bn_request {
     ULONGLONG handle;
 } bn_request;
 
-typedef struct bn_allow { char host[256]; int port; } bn_allow;
+// where: what the name led to first, 1 this PC, 2 another device, 0 not used yet.
+typedef struct bn_allow { char host[256]; int port; int where; } bn_allow;
 typedef struct bn_page bn_page;
 struct bn_page {
     unsigned owner; // in the relay; never used twice, unlike a process id
@@ -285,6 +286,36 @@ int bn_is_own(const struct sockaddr *a)
     return found;
 }
 
+// Whether a local address leads to this PC itself. 1 when Windows can't say.
+static int is_this_pc(const struct sockaddr *a)
+{
+    MIB_UNICASTIPADDRESS_TABLE *own = NULL;
+    const unsigned char *four = NULL, *six = NULL;
+    ULONG i;
+    int found = 0;
+    if (a->sa_family == AF_INET) {
+        four = (const unsigned char *)&((const struct sockaddr_in *)a)->sin_addr;
+    } else {
+        six = (const unsigned char *)&((const struct sockaddr_in6 *)a)->sin6_addr;
+        four = inner_v4(six);
+        if (v6_is_zero16(six, 15) && six[15] <= 1)
+            return 1;
+    }
+    if (four && (four[0] == 127 || four[0] == 0))
+        return 1;
+    if (GetUnicastIpAddressTable(AF_UNSPEC, &own) != NO_ERROR)
+        return 1;
+    for (i = 0; i < own->NumEntries && !found; ++i) {
+        const SOCKADDR_INET *x = &own->Table[i].Address;
+        if (x->si_family == AF_INET)
+            found = four && memcmp(four, &x->Ipv4.sin_addr, 4) == 0;
+        else
+            found = six && memcmp(six, &x->Ipv6.sin6_addr, 16) == 0;
+    }
+    FreeMibTable(own);
+    return found;
+}
+
 static int is_local_eff(const struct sockaddr *a)
 {
 #ifdef BLOOD_NET_TEST
@@ -381,20 +412,30 @@ static int addr_loopback(const struct sockaddr *a)
 
 // Called by the relay right before every connect: 1 for a public address, 2 for a local one the page may
 // use, 0 for no. A name that leads to a local address counts only when the client opened that very name.
+// Whoever answers for a name on the network could change the answer later: a name that led to another device may
+// not lead to this PC afterwards, nor the other way round.
 static int page_rule(void *ctx, unsigned owner, const char *name, int port, const struct sockaddr *to)
 {
     bn_page *p = (bn_page *)ctx;
     size_t n = strlen(name);
-    int i, ok = 0;
+    int i, where, ok = 0;
     (void)owner;
     if (!is_local_eff(to))
         return 1;
     if (addr_loopback(to) && extra_port(port) && is_loopback_name(name, n))
         return 2;
-    AcquireSRWLockShared(&p->lock);
-    for (i = 0; i < p->nallow && !ok; ++i)
-        ok = p->allows[i].port == port && host_same(name, n, p->allows[i].host, strlen(p->allows[i].host));
-    ReleaseSRWLockShared(&p->lock);
+    where = is_this_pc(to) ? 1 : 2;
+    AcquireSRWLockExclusive(&p->lock);
+    for (i = 0; i < p->nallow; ++i) {
+        bn_allow *a = &p->allows[i];
+        if (a->port != port || !host_same(name, n, a->host, strlen(a->host)))
+            continue;
+        if (!a->where)
+            a->where = where;
+        ok = a->where == where;
+        break;
+    }
+    ReleaseSRWLockExclusive(&p->lock);
     return ok ? 2 : 0;
 }
 
@@ -576,6 +617,7 @@ int blood_windows_net_allow(int pid, const unsigned char *host, size_t len, int 
         }
         pg->allows[pg->nallow].host[n] = 0;
         pg->allows[pg->nallow].port = port;
+        pg->allows[pg->nallow].where = 0;
         pg->nallow++;
     }
     ReleaseSRWLockExclusive(&pg->lock);

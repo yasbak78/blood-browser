@@ -145,6 +145,11 @@ open, not `127.0.0.1` when you allowed `localhost`. A popup can still show a
 document from that address, but its requests there are refused. When an address is refused, clients with
 `Network` enabled get `Blood.localAddressRefused` with `origin`, `host` and `port`.
 
+A name such as `devbox` is tied to where it first led: if it led to another
+device, it can't lead to your own computer later, nor the other way round. That
+starts again when the client opens an address. Another device on your network
+that answers for the name can still lead it to a third device.
+
 Your computer's own addresses count as local too, also public ones, and so
 does every device in the same IPv6 network. The client can't open those by
 their public address or by a name that leads to it. Use `localhost` or the
