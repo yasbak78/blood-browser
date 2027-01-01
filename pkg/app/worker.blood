@@ -26,6 +26,12 @@ pub shareable extern service Sys {
     @target(os: "windows")
     fn win_roots_due() -> i32 = "blood_windows_roots_due";
     @target(os: "windows")
+    fn win_fonts_set(data: [u8]) -> i32 = "blood_windows_fonts_set";
+    @target(os: "windows")
+    fn win_fonts_get(mut into: [u8]) -> i64 = "blood_windows_fonts_get";
+    @target(os: "windows")
+    fn win_fonts_due() -> i32 = "blood_windows_fonts_due";
+    @target(os: "windows")
     fn win_grant_file(pid: i32, path: [u8], tree: i32) -> i32 = "blood_windows_grant_file";
     @target(os: "windows")
     fn win_files_hook() = "blood_windows_files_hook";

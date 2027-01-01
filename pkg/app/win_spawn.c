@@ -26,45 +26,52 @@ extern void blood_windows_files_hook(void);
 // Layout: 8 bytes length, then the data. Pages get a read-only handle.
 static HANDLE page_roots = NULL;
 static ULONGLONG page_roots_at = 0;
+// The system's font list and index, lent to every page process the same way.
+static HANDLE page_fonts = NULL;
+static ULONGLONG page_fonts_at = 0;
 
-// Whether the certificates were never read, or longer than ten minutes ago.
-int blood_windows_roots_due(void)
+static int page_slot_due(HANDLE h, ULONGLONG at)
 {
-    return !page_roots || GetTickCount64() - page_roots_at > 600000;
+    return !h || GetTickCount64() - at > 600000;
 }
 
-int blood_windows_roots_set(const unsigned char *data, size_t size)
+static int page_slot_set(HANDLE *slot, ULONGLONG *at, const unsigned char *data, size_t size)
 {
     HANDLE map, view_only = NULL;
-    unsigned char *at;
+    unsigned char *p;
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, FALSE };
     if (!data || !size || size > 64u * 1024 * 1024)
         return 0;
-    map = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, (DWORD)(size + 8), NULL);
+    // Memory without a name has no access list unless it is given one, and then a page could turn its
+    // read-only handle into a writable one. This list lets everyone, the owner too, only read.
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;0x4;;;WD)(A;;0x4;;;OW)", SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL))
+        return 0;
+    map = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, (DWORD)(size + 8), NULL);
+    LocalFree(sa.lpSecurityDescriptor);
     if (!map)
         return 0;
-    at = (unsigned char *)MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 0);
-    if (at) {
+    p = (unsigned char *)MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 0);
+    if (p) {
         ULONGLONG n = size;
-        memcpy(at, &n, 8);
-        memcpy(at + 8, data, size);
-        UnmapViewOfFile(at);
+        memcpy(p, &n, 8);
+        memcpy(p + 8, data, size);
+        UnmapViewOfFile(p);
         DuplicateHandle(GetCurrentProcess(), map, GetCurrentProcess(), &view_only, FILE_MAP_READ, TRUE, 0);
     }
     CloseHandle(map);
     if (!view_only)
         return 0;
-    if (page_roots)
-        CloseHandle(page_roots);
-    page_roots = view_only;
-    page_roots_at = GetTickCount64();
+    if (*slot)
+        CloseHandle(*slot);
+    *slot = view_only;
+    *at = GetTickCount64();
     return 1;
 }
 
-// In a page process: copies the lent certificates when `cap` is enough. Returns their size, 0 without any.
-long long blood_windows_roots_get(unsigned char *into, size_t cap)
+static long long page_slot_get(const WCHAR *name, unsigned char *into, size_t cap)
 {
     WCHAR text[32];
-    DWORD got = GetEnvironmentVariableW(L"BLOOD_PAGE_ROOTS", text, 32);
+    DWORD got = GetEnvironmentVariableW(name, text, 32);
     const unsigned char *at;
     ULONGLONG n = 0;
     if (!got || got >= 32)
@@ -77,6 +84,39 @@ long long blood_windows_roots_get(unsigned char *into, size_t cap)
         memcpy(into, at + 8, (size_t)n);
     UnmapViewOfFile(at);
     return (long long)n;
+}
+
+// Whether the certificates were never read, or longer than ten minutes ago.
+int blood_windows_roots_due(void)
+{
+    return page_slot_due(page_roots, page_roots_at);
+}
+
+int blood_windows_roots_set(const unsigned char *data, size_t size)
+{
+    return page_slot_set(&page_roots, &page_roots_at, data, size);
+}
+
+// In a page process: copies the lent certificates when `cap` is enough. Returns their size, 0 without any.
+long long blood_windows_roots_get(unsigned char *into, size_t cap)
+{
+    return page_slot_get(L"BLOOD_PAGE_ROOTS", into, cap);
+}
+
+// Once per run: new fonts count after the browser starts again.
+int blood_windows_fonts_due(void)
+{
+    return !page_fonts;
+}
+
+int blood_windows_fonts_set(const unsigned char *data, size_t size)
+{
+    return page_slot_set(&page_fonts, &page_fonts_at, data, size);
+}
+
+long long blood_windows_fonts_get(unsigned char *into, size_t cap)
+{
+    return page_slot_get(L"BLOOD_PAGE_FONTS", into, cap);
 }
 
 static int ws_append_ch(WCHAR *buf, size_t cap, size_t *pos, WCHAR ch)
@@ -179,9 +219,11 @@ int blood_windows_spawn_page(
     DWORD flags;
     HANDLE job;
     SECURITY_ATTRIBUTES sa;
-    HANDLE inheritList[4];
+    HANDLE inheritList[5];
     WCHAR rootsVar[48] = L"";
     size_t rootsLen = 0;
+    WCHAR fontsVar[48] = L"";
+    size_t fontsLen = 0;
     WCHAR filesVar[64] = L"";
     size_t filesLen = 0;
     HANDLE reqRead = NULL, reqWrite = NULL, repRead = NULL, repWrite = NULL;
@@ -237,8 +279,12 @@ int blood_windows_spawn_page(
         _snwprintf_s(rootsVar, 48, _TRUNCATE, L"BLOOD_PAGE_ROOTS=%llu", (unsigned long long)(ULONG_PTR)page_roots);
         rootsLen = wcslen(rootsVar) + 1;
     }
+    if (page_fonts) {
+        _snwprintf_s(fontsVar, 48, _TRUNCATE, L"BLOOD_PAGE_FONTS=%llu", (unsigned long long)(ULONG_PTR)page_fonts);
+        fontsLen = wcslen(fontsVar) + 1;
+    }
     {
-        size_t addLen = rootsLen + filesLen;
+        size_t addLen = rootsLen + fontsLen + filesLen;
         if (env_len == 0) {
             wideEnv = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, (addLen + 2) * sizeof(WCHAR));
             if (!wideEnv) {
@@ -250,6 +296,10 @@ int blood_windows_spawn_page(
                 if (rootsLen) {
                     memcpy(wideEnv + posw, rootsVar, rootsLen * sizeof(WCHAR));
                     posw += rootsLen;
+                }
+                if (fontsLen) {
+                    memcpy(wideEnv + posw, fontsVar, fontsLen * sizeof(WCHAR));
+                    posw += fontsLen;
                 }
                 if (filesLen) {
                     memcpy(wideEnv + posw, filesVar, filesLen * sizeof(WCHAR));
@@ -276,6 +326,10 @@ int blood_windows_spawn_page(
                 if (rootsLen) {
                     memcpy(wideEnv + posw, rootsVar, rootsLen * sizeof(WCHAR));
                     posw += rootsLen;
+                }
+                if (fontsLen) {
+                    memcpy(wideEnv + posw, fontsVar, fontsLen * sizeof(WCHAR));
+                    posw += fontsLen;
                 }
                 if (filesLen) {
                     memcpy(wideEnv + posw, filesVar, filesLen * sizeof(WCHAR));
@@ -341,6 +395,8 @@ int blood_windows_spawn_page(
         inheritList[inhCount++] = hNul;
         if (page_roots)
             inheritList[inhCount++] = page_roots;
+        if (page_fonts)
+            inheritList[inhCount++] = page_fonts;
         if (confine) {
             inheritList[inhCount++] = reqWrite;
             inheritList[inhCount++] = repRead;

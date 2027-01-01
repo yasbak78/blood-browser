@@ -16,6 +16,33 @@ pub fn lend_roots() needs { Sys, std.sys.TlsRoots } {
     if move found is .Ok(roots) { let _ = Sys.win_roots_set(pack_roots(roots).view_of()) }
 }
 
+/// Reads the list and the index of the system's fonts once, for every page to come: a confined page
+/// can't keep an index, and would build it again each time.
+pub fn lend_fonts() needs { Sys, std.sys.Fs, std.sys.Env } {
+    if Sys.win_fonts_due() == 0 { return }
+    let files = net.system_font_files()
+    let now: Map<str, (u64, i64)> = Map.new()
+    for f in files { if web.is_font_path(f.path) { now.insert(f.path.clone(), (f.size, f.mtime)) } }
+    let db = fonts.FontDb.new()
+    let _ = db.load_index_owned(net.saved_font_index(), now)
+    for f in files {
+        if !web.is_font_path(f.path) || db.has_file(f.path) { continue }
+        db.index_file(f.path, f.size, f.mtime, net.font_index_bytes(f.path))
+    }
+    let _ = Sys.win_fonts_set(net.pack_fonts(files, db.save_index()).view_of())
+}
+
+/// In a page process: what the browser lent, or nothing.
+pub fn lent_fonts() -> Vec<u8> needs { Sys } {
+    if !(std.os.target() is .Windows) { return [] }
+    let probe: [u8; 1] = [0; 1]
+    let size = Sys.win_fonts_get(mut probe)
+    if size <= 1 { return [] }
+    let data = std.bytes.Bytes.zeroed(size.to_u64())
+    if Sys.win_fonts_get(mut data.slice_mut(0, size.to_u64())) != size { return [] }
+    std.bytes.Bytes.into_vec(move data)
+}
+
 priv fn pack_list(mut b: std.bytes.Bytes, certs: Vec<Vec<u8>>) {
     b.push_u32_le(certs.len().to_u32())
     for c in certs { b.push_u32_le(c.len().to_u32()); b.push_bytes(c) }

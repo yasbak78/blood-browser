@@ -69,6 +69,8 @@ pub struct FontState {
     priv assets:WorkerAssets = WorkerAssets {}
     priv previous: Vec<Installed> = []
     priv watch: Vec<net.FontFile> = []
+    /// The list and the index of the system's fonts, when the browser process lent them.
+    priv lent: Option<(Vec<net.FontFile>, Vec<u8>)> = .None
     pub phase: FontsPhase = .Off
     pub enabled: bool = false
     priv started: u64 = 0
@@ -88,11 +90,21 @@ pub struct FontWant { pub id: fonts.WebId, pub sources: Vec<FontSource>, pub at:
 /// One entry of `src`. `local` names an installed font instead of a URL.
 pub struct FontSource { pub url: str, pub local: str }
 
+/// Fonts that are known already: the first demand needs no file.
+pub fn Host.lend_fonts(mut h: Host, move files: Vec<net.FontFile>, move index: Vec<u8>) {
+    h.font.lent = .Some((move files, move index))
+}
+
 /// Ask what fonts the system has on first demand.
 pub fn Host.start_fonts(mut h: Host) {
     if !(h.font.phase is .Off) { return }
     h.font.phase = .Listing
     h.font.started = now()
+    if move std.mem.take(mut h.font.lent) is .Some(lent) {
+        let (files, index) = move lent
+        h.fonts_listed(move files, [], false, move index)
+        return
+    }
     let id = h.io.local_id()
     h.loads.insert(id.raw, Pending { doc: 0, what: .FontIndex })
     if h.font.previous.is_empty() {
@@ -189,7 +201,7 @@ priv fn ends_ci(b: [u8], suf: [u8]) -> bool {
     true
 }
 
-priv fn is_font_path(path: str) -> bool {
+pub fn is_font_path(path: str) -> bool {
     let b: [u8] = path
     ends_ci(b, b".ttf") || ends_ci(b, b".otf") || ends_ci(b, b".ttc") || ends_ci(b, b".otc") || ends_ci(b, b".dfont")
 }

@@ -43,7 +43,7 @@ pub fn win_kill(pid: i32) needs { std.sys.Process } {
 
 /// Starts `exe` and returns immediately with a listener. The pool polls the listener,
 /// accepts one connection, then authenticates its 32-byte one-time token without blocking.
-pub fn win_link_begin(exe: str, argv: Vec<str>, env: Vec<str>) -> (i32, i32, str) needs { std.sys.Net, std.sys.Random, std.sys.Process, std.sys.Env, std.sys.TlsRoots, Sys } fails { std.os.Errno } {
+pub fn win_link_begin(exe: str, argv: Vec<str>, env: Vec<str>) -> (i32, i32, str) needs { std.sys.Net, std.sys.Random, std.sys.Process, std.sys.Env, std.sys.TlsRoots, Sys, std.sys.Fs } fails { std.os.Errno } {
     if Sys.job_init() == 0 { fail std.os.Errno { code: std.os.EIO } }
     let addr = std.sys.SocketAddr.parse_ip("127.0.0.1", 0) ?? fail std.os.Errno { code: std.os.EINVAL }
     let lf: std.os.Fd = std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 1 }) catch { std.sys.IoError { .. } => fail std.os.Errno { code: std.os.EIO } }
@@ -71,6 +71,7 @@ pub fn win_link_begin(exe: str, argv: Vec<str>, env: Vec<str>) -> (i32, i32, str
     let confine: i32 = if std.sys.Env.var("BLOOD_BROWSER_SANDBOX") == .Some("0") { 0 }
         else if argv[1] == WORKER_ARG || env.contains("${CONFINE_ENV}=2") { 2 } else { 1 }
     if confine > 0 { lend_roots() }
+    if confine > 0 { lend_fonts() }
     let pid = Sys.win_spawn_page(nul_ended(args).view_of(), nul_ended(env2).view_of(), confine)
     if pid <= 0 { chan_close(listener); fail std.os.Errno { code: std.os.EIO } }
     (pid, listener, token)
@@ -86,7 +87,7 @@ pub fn win_link_accept(listener: i32) -> i32 needs { std.sys.Net, Sys } {
 
 /// The CDP front end needs an authenticated socket before it sends its open frame.
 /// Rejected local connections are dropped while the listener stays open for the real child.
-pub fn win_link_start(exe: str, argv: Vec<str>, env: Vec<str>) -> (i32, i32) needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.sys.Env, std.sys.TlsRoots, Sys } fails { std.os.Errno } {
+pub fn win_link_start(exe: str, argv: Vec<str>, env: Vec<str>) -> (i32, i32) needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.sys.Env, std.sys.TlsRoots, Sys, std.sys.Fs } fails { std.os.Errno } {
     let (pid, listener, token) = win_link_begin(exe, argv, env)?
     defer chan_close(listener)
     let lf2: std.os.Fd = std.os.from_raw(listener)
