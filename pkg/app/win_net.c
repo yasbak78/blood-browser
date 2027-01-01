@@ -413,7 +413,8 @@ static int addr_loopback(const struct sockaddr *a)
 }
 
 // Called by the relay right before every connect: 1 for a public address, 2 for a local one the page may
-// use, 3 for one that it gets with this connection in place of the one it had, 0 for no. A name that leads to a local address counts only when the client opened that very name.
+// use, 3 for one that it gets with this connection in place of the one it had, 0 for no. A name that leads to a
+// local address counts only when the client opened that very name.
 // Whoever answers for a name on the network could change the answer later: a name that led to another device may
 // not lead to this PC afterwards, nor the other way round.
 static int page_rule(void *ctx, unsigned owner, const char *name, int port, const struct sockaddr *to)

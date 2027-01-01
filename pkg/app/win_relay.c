@@ -354,17 +354,22 @@ static void finish_connect_fail(br_conn *c) {
 }
 
 // The owner's page has just got a local address in place of another. Its connections to local addresses that
-// the rule refuses from now on end here, before the new one is made; those still connecting too. They are freed
-// later, because the caller may be going through the list.
+// the rule refuses from now on end here, before the new one is made. Of one that is still connecting, every local
+// attempt that runs is asked for: a public one beside it doesn't save it. They are freed later, because the caller
+// may be going through the list.
 static void end_refused(br_conn *by) {
   br_conn *c;
+  int i;
   for (c = by->r->head; c; c = c->next) {
     struct sockaddr_storage to;
-    int len = (int)sizeof to, known = 0;
+    int len = (int)sizeof to, ok = 1;
     if (c == by || c->owner != by->owner || c->closing || !c->local_flag || !c->rule) continue;
-    if (c->s[1] != INVALID_SOCKET) known = getpeername(c->s[1], (struct sockaddr *)&to, &len) == 0;
-    else if (c->next_idx > 0) { to = c->addr[c->next_idx - 1]; known = 1; }
-    if (!known || !c->rule(c->ctx, c->owner, c->name, c->port, (struct sockaddr *)&to)) conn_close(c, 0);
+    if (c->s[1] != INVALID_SOCKET)
+      ok = getpeername(c->s[1], (struct sockaddr *)&to, &len) == 0 && c->rule(c->ctx, c->owner, c->name, c->port, (struct sockaddr *)&to);
+    for (i = 0; i < 16 && ok; i++)
+      if (c->trys[i] != INVALID_SOCKET && c->try_local[i])
+        ok = c->rule(c->ctx, c->owner, c->name, c->port, (struct sockaddr *)&c->addr[i]);
+    if (!ok) conn_close(c, 0);
   }
   br_end(by->r, by->owner, 2);
 }
