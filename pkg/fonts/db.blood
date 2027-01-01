@@ -43,7 +43,7 @@ priv struct Face {
 }
 
 pub struct FontDb {
-    priv files: Vec<FontFile>
+    pub files: Vec<FontFile>
     priv entries: Vec<Entry>
     priv faces: Vec<Face>
     /// Folded family name to entries.

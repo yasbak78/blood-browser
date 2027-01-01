@@ -11,7 +11,7 @@ priv fn field_text(h: Host, n: base.NodeId) -> str {
 
 priv fn selection(rt: js.Runtime, n: base.NodeId) -> (u32, u32, str) {
     let .Some(ix) = rt.host.html_api.fields.get_view(html_key(rt.host, n)) else { return (0, 0, "none") }
-    let f = rt.host.html_api.data[ix.to_owned()]
+    let f = rt.host.html_api.data[ix]
     let len = html_units(control_text(rt, n))
     (std.num.min(len, f.start), std.num.min(len, f.end), f.direction.clone())
 }

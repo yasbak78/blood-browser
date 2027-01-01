@@ -16,7 +16,7 @@ pub struct Speculation {
     pub hinted: Map<u32, str> = Map.new()
 }
 
-pub struct Ahead { pub parser: html.Parser, pub doc: dom.Document, pub seen: u64, pub policy: str, pub has_base: bool }
+pub struct Ahead { pub parser: html5.Parser, pub doc: dom.Document, pub seen: u64, pub bytes: u64 = 0, pub policy: str, pub has_base: bool }
 
 pub struct Preload {
     pub url: str

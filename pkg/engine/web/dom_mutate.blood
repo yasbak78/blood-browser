@@ -244,7 +244,7 @@ priv fn clear_detached_modals(mut h: Host) {
     }
     for at in removed {
         html_flag(mut h.doc, at, dom.F_MODAL, false)
-        if h.html_api.fields.get_view(html_key(h, at)) is .Some(i) { h.html_api.data[i.to_owned()].modal = false }
+        if h.html_api.fields.get_view(html_key(h, at)) is .Some(i) { h.html_api.data[i].modal = false }
     }
 }
 

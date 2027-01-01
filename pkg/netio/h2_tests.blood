@@ -133,6 +133,22 @@ test "frames without content and resets are counted" {
     assert told(mut p, b) == "fault 11;"
 }
 
+test "short answers that repeat a long header name don't use up the connection" {
+    let name = std.text.repeat("x", 4000)
+    let first = std.bytes.Bytes.new()
+    // `:status: 200`, then a new name of 4000 bytes for the table.
+    first.push_bytes([0x88, 0x40, 0x7f, 0xa1, 0x1e])
+    first.push_bytes(std.bytes.of_str(name))
+    first.push_bytes([1, 'a'])
+    let b = std.bytes.Bytes.new()
+    h2_frame(mut b, 1, 5, 1, first)
+    // The same name with another value, by its number in the table.
+    for i in 1..60 { h2_frame(mut b, 1, 5, 1 + 2 * i.to_u32(), [0x88, 0x7e, 1, 'b']) }
+    let p = joined(60)
+    let s = told(mut p, b)
+    assert !s.contains("fault") && s.contains("119: 200 ")
+}
+
 test "windows: bodies wait for room, and the server gets room back" {
     let p = joined(0)
     let id = p.h.request([http.H2Field.new(":method", "POST")], false, mut p.out)

@@ -61,9 +61,9 @@ priv fn plan_decodes(cache:Cache,v:View,page:base.Rect) -> Vec<DecodeJob> {
         if box.kind is .Replaced && box.node.ix < v.doc.nodes.len() && v.doc.at(box.node).ns is .Html {
             if v.images.by_node.get_view(box.node.ix) is .Some(i) && i < v.images.items.len() {
                 let area = content_box(v,b)
-                let dst = snap(fit_object(v.css,s,area,object_natural(v,b,i.to_owned(),s)),v.scale)
+                let dst = snap(fit_object(v.css,s,area,object_natural(v,b,i,s)),v.scale)
                 if !dst.intersect(snap(area,v.scale)).intersect(clip).is_empty() {
-                    request_decode(mut batch,cache,v,i.to_owned(),dst)
+                    request_decode(mut batch,cache,v,i,dst)
                 }
             }
         }

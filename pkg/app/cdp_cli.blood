@@ -129,6 +129,7 @@ priv fn cdp_config(args: [str], secret: str) -> CdpConfig fails { ApiError } {
             "--process-per-page" => c.process_per_page = true
             "--disable-back-forward-cache" => c.page.history_cache = false
             "--enable-back-forward-cache" => c.page.history_cache = true
+            "--wait-for-navigation" => c.page.hold_reads = true
             "--disable-frame-rate-limit" => c.page.fast_frames = true
             "--site-per-process" => c.page.frame_targets = true
             "--enable-features" | "--disable-features" => {

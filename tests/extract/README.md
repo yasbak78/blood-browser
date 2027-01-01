@@ -8,7 +8,7 @@ specified expected output, not snapshots. The document URL is
 text, table JSON or CSV, or one disabled option. Markdown includes the final LF.
 
 Cases marked roundtrip also pass through Blood md (GFM, trusted fixture HTML
-enabled for sub/sup/kbd), then html.parse again. Compare visible text after
+enabled for sub/sup/kbd), then html5.parse again. Compare visible text after
 collapsing spaces, not the structure. Don't expect text equality when the
 conversion deliberately adds labels, drops a gutter or turns math into TeX.
 For example, the HTML parser closes a paragraph before a dialog, so even

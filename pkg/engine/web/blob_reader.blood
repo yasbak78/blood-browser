@@ -23,9 +23,9 @@ pub fn FileReaderSync_read_as_binary_string(mut rt: js.Runtime, b: Handle) -> js
     rt.str_latin1(v)
 }
 pub fn FileReaderSync_read_as_text(rt: js.Runtime, b: Handle, enc: Option<str>) -> str {
-    let label = if enc is .Some(s) && html.encoding_name(s).is_some() { s.clone() }
+    let label = if enc is .Some(s) && html5.encoding_name(s).is_some() { s.clone() }
         else { mime_param(Blob_type(rt,b),"charset") ?? "utf-8" }
-    html.decode(rt.host.slots.blob.at[b.ix].data,label)
+    html5.decode(rt.host.slots.blob.at[b.ix].data,label)
 }
 pub fn FileReaderSync_read_as_data_url(rt: js.Runtime, b: Handle) -> str {
     let mime = Blob_type(rt,b)

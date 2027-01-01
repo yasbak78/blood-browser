@@ -14,7 +14,7 @@ test "clip, interpolate, shade four at once, scissor, read back bottom up" {
     let fs = "precision highp float;in vec2 uv;out vec4 c;void main(){c=vec4(uv,0.,1.);}"
     let _ = call(mut g,"createProgram",[])
     for i in 1u32..3 {
-        let _ = execute(mut g,"shaderSource",Args { id:[i,0,0],text:if i == 1 { vs } else { fs } })
+        let _ = execute(mut g,"shaderSource",Args { id:[i,0,0],text:if i == 1 { vs.clone() } else { fs.clone() } })
         let _ = execute(mut g,"compileShader",Args { id:[i,0,0] })
         let _ = execute(mut g,"attachShader",Args { id:[1,i,0] })
     }

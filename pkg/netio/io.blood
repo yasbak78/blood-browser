@@ -51,6 +51,8 @@ priv struct Job {
     /// Opaque response blocking applies, but the page asked with `fetch`: it gets the answer without its body.
     hollow: bool = false
     attachment: bool = false
+    /// Streaming gzip received bytes since the last flush.
+    gzip_dirty: bool = false
     status: u16 = 0
     decoding: Vec<Decoding> = []
     body: Vec<u8> = []
@@ -130,6 +132,7 @@ pub linear struct Io {
     /// Nothing times out before this.
     next: u64
     net_in: std.bytes.Bytes
+    tls_out: std.bytes.Bytes
     quit: bool
 }
 
@@ -171,7 +174,7 @@ pub fn with_io<R>(config: net.Config, body: (move net.Handle) -> R) -> R
 
 /// Run independent page setup on the main thread while the poller boots.
 /// The job still receives only the ordinary linear handle, after boot.
-pub fn with_io_prepared<T,R>(config: net.Config, prepare: () -> T, body: (move net.Handle,move T) -> R) -> R
+pub fn with_io_prepared<T: std.Storable,R>(config: net.Config, prepare: () -> T, body: (move net.Handle,move T) -> R) -> R
     needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.tasks.Tasks, std.sys.Process } {
     let settings = host_paths(config)
     let cmds: std.sync.Channel<net.Cmd> = std.sync.Channel.unbounded()
@@ -270,7 +273,7 @@ priv fn io_open(config: net.Config, events: std.sync.Sink<net.Event>, boot: std.
         roots: [], root_checks: Vec.new_linear<RootCheck>()
         jar: Jar.new(), cache: Cache.new(config.cache_bytes, config.cache_dir), sockets: []
         rng: move rng, now: std.sys.Clock.now(), unix: std.sys.Clock.wall().ns / 1_000_000_000, next: 0
-        net_in: std.bytes.Bytes.with_capacity(65_536), quit: false
+        net_in: std.bytes.Bytes.with_capacity(65_536), tls_out: std.bytes.Bytes.new(), quit: false
     }
 }
 

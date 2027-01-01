@@ -485,3 +485,8 @@ test "a small unnamed primitive keeps its separate source and result budgets" {
     assert rt.eval_script(source, "")? == Value.int(1)
     assert !rt.terminated
 }
+
+test "dense array paths preserve callbacks across the batch threshold" {
+    verify_script("[15,16,64].map(n=>{let a=Array.from({length:n},(_,i)=>i);let seen=[];let out=a.map((x,i)=>{if(!i)delete a[1];seen.push(i);return x+1});return [seen.length,1 in out,out.filter(x=>x%2).length,Array.prototype.reduce.call(a,(s,x)=>s+x,0)].join('/')}).join('|')", "14/false/8/104|15/false/8/119|63/false/32/2015")?
+    verify_script("[0,9,10,-23,'文',null].join('→')", "0→9→10→-23→文→")?
+}

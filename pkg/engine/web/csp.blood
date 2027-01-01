@@ -113,7 +113,7 @@ priv fn shorn(text: str, last: u8) -> str {
 /// The nonce of an element: what a script gave it, else its attribute.
 priv fn csp_nonce(h: Host, n: base.NodeId) -> str {
     if n.is_none() { return "" }
-    if h.html_api.fields.get_view(html_key(h, n)) is .Some(i) && h.html_api.data[i.to_owned()].nonce is .Some(v) { return base.own(v) }
+    if h.html_api.fields.get_view(html_key(h, n)) is .Some(i) && h.html_api.data[i].nonce is .Some(v) { return base.own(v) }
     let a = h.doc.atoms.find("nonce") ?? return ""
     base.own(attr_or_empty(h.doc, n, a))
 }

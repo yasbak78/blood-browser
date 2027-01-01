@@ -158,7 +158,7 @@ pub fn Selection_to_string(mut rt: js.Runtime, this: Handle) -> str {
     let n = input_focused(rt.host)
     if n.is_some() && html_tag(rt.host.doc, n) is "input" | "textarea" {
         if rt.host.html_api.fields.get_view(html_key(rt.host, n)) is .Some(i) {
-            let f: view FieldState = rt.host.html_api.data[i.to_owned()]
+            let f: view FieldState = rt.host.html_api.data[i]
             if f.start != f.end {
                 let text = units_slice(edit_value(rt, n), f.start, f.end)
                 if input_type(rt.host.doc, n) != "password" { return text }

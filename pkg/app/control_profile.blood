@@ -60,8 +60,9 @@ priv fn profile_save(f:Front, file:str, at:u64 = 0) needs { std.sys.Host, std.os
         std.sys.Stdio.eprintln("blood-browser: profile storage too large to save")
         return
     }
-    // Never preserve permissive file modes from an existing snapshot.
-    if (try std.sys.Fs.stat(file)) is .Ok(st) && (!(st.kind is .File) || st.mode & 63 != 0) {
+    // Never preserve permissive file modes from an existing snapshot. Windows has none: there the
+    // folder's access list protects the file.
+    if (try std.sys.Fs.stat(file)) is .Ok(st) && (!(st.kind is .File) || !(std.os.target() is .Windows) && st.mode & 63 != 0) {
         std.sys.Stdio.eprintln("blood-browser: refusing unsafe profile storage permissions")
         return
     }

@@ -5,7 +5,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
     if args.len() > 0 && args[0] == "--decode" { return decode_probe() }
     if args.len() < 3 { return 2 }
     let bytes = std.sys.Fs.read(args[0]) ?? return 3
-    let doc = html.parse(bytes,html.Options { charset: "utf-8" })
+    let doc = html5.parse(bytes,html5.Options { charset: "utf-8" })
 
     let db = fonts.FontDb.new()
     let file = std.sys.Fs.read(args[2]) ?? return 4

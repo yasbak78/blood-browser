@@ -166,12 +166,12 @@ priv fn finish_registration(mut cache: VarCache, mut st: Styles, id: u32, regs: 
         return
     }
     if cache.fixed.get_view(source) is .Some(owner) {
-        st.resolved[id].var_source = owner.to_owned()
+        st.resolved[id].var_source = owner
         return
     }
     let k = (source,std.f64.to_bits(u.em),std.f64.to_bits(u.rem),std.f64.to_bits(u.lh))
     if cache.units.get_view(k) is .Some(owner) {
-        st.resolved[id].var_source = owner.to_owned()
+        st.resolved[id].var_source = owner
         return
     }
     if source != id {

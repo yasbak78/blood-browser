@@ -272,8 +272,18 @@ priv fn Io.h1_read(mut io: Io, ci: u32) needs { std.sys.Fs, std.sys.Net, std.sys
                 let n = std.num.min(io.conns[c].left, rx.len() - at)
                 io.conns[c].left -= n
                 let end = io.conns[c].left == 0
-                if j != NONE { io.job_body(j, rx.view_range(at, at + n)) }
-                at += n
+                if j != NONE {
+                    let ji = j.to_u64()
+                    if at == 0 && n == rx.len() && n >= 32_768 && io.jobs[ji].req.stream && io.jobs[ji].decoding.is_empty() && io.jobs[ji].keep.is_empty() && !io.jobs[ji].hollow {
+                        let moved = std.mem.replace(mut rx, std.bytes.Bytes.new())
+                        io.job_body_owned(j, std.bytes.Bytes.into_vec(move moved))
+                    } else {
+                        io.job_body(j, rx.view_range(at, at + n))
+                        at += n
+                    }
+                } else {
+                    at += n
+                }
                 if !io.conns[c].live || io.conns[c].gen != gen { return }
                 if end { io.h1_done(ci) }
             }
@@ -298,9 +308,10 @@ priv fn Io.h1_read(mut io: Io, ci: u32) needs { std.sys.Fs, std.sys.Net, std.sys
                             let i = j.to_u64()
                             io.jobs[i].encoded = io.jobs[i].encoded.saturating_add(n.saturating_sub(out.len()))
                         }
-                        if j != NONE && !out.is_empty() { io.job_body(j, out) }
-                        if !io.conns[c].live || io.conns[c].gen != gen { return }
-                        if j == NONE {
+                        if j != NONE {
+                            if !out.is_empty() { io.job_body_owned(j, move out) }
+                            if !io.conns[c].live || io.conns[c].gen != gen { return }
+                        } else {
                             io.conns[c].draining += out.len()
                             if io.conns[c].draining > DRAIN_MAX { io.conn_shut(ci, true); return }
                         }
@@ -392,7 +403,7 @@ priv fn Io.h2_event(mut io: Io, ci: u32, move ev: H2Event, mut out: std.bytes.By
         .Data { stream, bytes, end } => {
             let j = io.h2_job(c, stream)
             if j == NONE { return }
-            io.job_body(j, bytes)
+            io.job_body_owned(j, move bytes)
             // The body may have been too large, and the job gone.
             if io.conns[c].live && end && io.h2_job(c, stream) == j { io.h2_end(c, stream, j) }
         }

@@ -1,14 +1,37 @@
 /// GetSubstitution and callable replacers, shared by string and RegExp searches.
 namespace js
 
+priv fn has_dollar(rt: Runtime, c: Chars) -> bool {
+    if !c.wide {
+        for b in rt.narrow(c) { if b == 36 { return true } }
+        return false
+    }
+    for u in rt.units(c) { if u == 36 { return true } }
+    false
+}
+
 priv fn rx_plain_replace(mut rt: Runtime, text: Value, needle: Value, arg: Value, all: bool) -> Value fails { Throw } {
-    let replacement = if rt.is_callable(arg) { arg } else { rt.to_string(arg)? }
+    let callable = rt.is_callable(arg)
+    let replacement = if callable { arg } else { rt.to_string(arg)? }
     let input = rt.chars(text)
     let pattern = rt.chars(needle)
     let positions = rx_positions(mut rt, input, pattern, if all { std.u32.MAX } else { 1 })?
     if positions.is_empty() { return text }
     let b = StrBuf.new()
     let from: u32 = 0
+    if !callable {
+        let rep = rt.chars(replacement)
+        if !has_dollar(rt, rep) {
+            for pos in positions {
+                b.push_chars(rt, input, from, pos)
+                b.push_chars(rt, rep, 0, rep.len)
+                if b.len() > MAX_STRING { fail rt.range_error("Invalid string length") }
+                from = pos + pattern.len
+            }
+            b.push_chars(rt, input, from, input.len)
+            return rx_finish(mut rt, move b)?
+        }
+    }
     for pos in positions {
         b.push_chars(rt, input, from, pos)
         rx_substitute(mut rt, mut b, replacement, text, pos, [needle], UNDEFINED)?
@@ -21,6 +44,12 @@ priv fn rx_plain_replace(mut rt: Runtime, text: Value, needle: Value, arg: Value
 priv fn rx_replace(mut rt: Runtime, text: Value, results: [Value], replacement: Value) -> Value fails { Throw } {
     if results.is_empty() { return text }
     let input = rt.chars(text)
+    let callable = rt.is_callable(replacement)
+    let literal_rep = false
+    if !callable {
+        let rc = rt.chars(replacement)
+        literal_rep = !has_dollar(rt, rc)
+    }
     let from: u32 = 0
     let b = StrBuf.new()
     let captures: Vec<Value> = []
@@ -42,7 +71,16 @@ priv fn rx_replace(mut rt: Runtime, text: Value, results: [Value], replacement: 
         }
         let groups = rt.get(m, js.sym.GROUPS)?
         // Even an overlapping custom result must run the replacer.
-        if pos < from {
+        if literal_rep {
+            if !groups.is_undefined() { let _ = rt.to_object(groups)? }
+            if pos >= from {
+                b.push_chars(rt, input, from, pos)
+                let rep = rt.chars(replacement)
+                b.push_chars(rt, rep, 0, rep.len)
+                if b.len() > MAX_STRING { fail rt.range_error("Invalid string length") }
+                from = pos + rt.str_len(matched)
+            }
+        } else if pos < from {
             let discard = StrBuf.new()
             rx_substitute(mut rt, mut discard, replacement, text, pos, captures, groups)?
         } else {

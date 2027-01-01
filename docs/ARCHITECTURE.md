@@ -81,7 +81,7 @@ Arrows point at what a package may use. Lower ones never know about higher ones.
 |---|---|---|
 | `base` | Ids, geometry, colour, atoms (interned names) | |
 | `dom` | Node arena, tree surgery, attributes, mutation log | `base` |
-| `html` | Encodings, tokenizer, tree builder, serializer | `dom` |
+| `html5` | Encodings, tokenizer, tree builder, serializer | `dom` |
 | `css` | Tokenizer, parser, selectors, media, cascade, computed values | `dom` |
 | `raster` | Paths, fills, strokes, gradients, images, clips, layers, blending | `base` |
 | `fonts` | sfnt, CFF, WOFF, WOFF2, matching, shaping, bidi, line breaks, outlines | `raster` |
@@ -94,21 +94,21 @@ Arrows point at what a package may use. Lower ones never know about higher ones.
 | `app` | CLI, service, workers, DevTools protocol | all |
 
 The interface files are written first and compile already. Read them before writing code against a package:
-`pkg/base/base.blood`, `pkg/dom/dom.blood`, `pkg/html/api.blood`, `pkg/css/computed.blood`, `pkg/raster/types.blood`, `pkg/fonts/types.blood`, `pkg/layout/tree.blood`, `pkg/paint/images.blood`, `pkg/net/protocol.blood`, `pkg/engine/js/ast.blood`, `pkg/engine/js/value.blood`, `pkg/engine/web/host.blood`.
+`pkg/base/base.blood`, `pkg/dom/dom.blood`, `pkg/html5/api.blood`, `pkg/css/computed.blood`, `pkg/raster/types.blood`, `pkg/fonts/types.blood`, `pkg/layout/tree.blood`, `pkg/paint/images.blood`, `pkg/net/protocol.blood`, `pkg/engine/js/ast.blood`, `pkg/engine/js/value.blood`, `pkg/engine/web/host.blood`.
 
 ### Entry points each package provides
 
 ```blood
-// html
-html.Parser.new(options: html.Options) -> html.Parser
+// html5
+html5.Parser.new(options: html5.Options) -> html5.Parser
 Parser.feed(mut p, mut doc: dom.Document, bytes: [u8])       // network bytes, decoded here
 Parser.write(mut p, mut doc, text: str)                      // document.write, at the insertion point
 Parser.finish(mut p)                                         // no more input
-Parser.run(mut p, mut doc) -> html.Step                      // until input or a script is needed
-html.parse(bytes: [u8], options: html.Options) -> dom.Document
-html.parse_fragment(mut doc, context: base.NodeId, text: str) -> base.NodeId    // a Fragment node
-html.serialize(doc, n: base.NodeId, outer: bool) -> str
-html.decode(bytes: [u8], label: str) -> str                  // any WHATWG encoding
+Parser.run(mut p, mut doc) -> html5.Step                     // until input or a script is needed
+html5.parse(bytes: [u8], options: html5.Options) -> dom.Document
+html5.parse_fragment(mut doc, context: base.NodeId, text: str) -> base.NodeId    // a Fragment node
+html5.serialize(doc, n: base.NodeId, outer: bool) -> str
+html5.decode(bytes: [u8], label: str) -> str                 // any WHATWG encoding
 
 // css
 css.parse_sheet(text: str, base_url: str) -> css.Sheet
@@ -180,7 +180,7 @@ A package may offer more. Changing one of these signatures needs every caller fi
 
 ## Loading a page
 
-1. The page asks for the document. Bytes are fed to `html.Parser` as they come; the encoding is sniffed as the standard says.
+1. The page asks for the document. Bytes are fed to `html5.Parser` as they come; the encoding is sniffed as the standard says.
 2. A preload scan of the fed bytes requests stylesheets, scripts and images early.
 3. `Step.Script` stops the parser. A blocking script waits for its bytes and for earlier stylesheets, runs, and may `document.write`. `defer`, `async` and modules follow the standard.
 4. `DOMContentLoaded`, then images, fonts and frames, then `load`.

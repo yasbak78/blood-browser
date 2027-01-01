@@ -1,5 +1,5 @@
 /// Deterministically mutate random ranges of local HTML pages. Pass paths, never URLs.
-namespace html
+namespace html5
 
 priv fn exercise(b: [u8], mut rng: std.rand.Rng) -> bool {
     let opts = Options { charset: "utf-8", scripting: true }

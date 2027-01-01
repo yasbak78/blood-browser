@@ -237,7 +237,7 @@ priv fn sheet_came(mut h: Host, ix: u32, head: Option<net.Head>, kind: str, stat
         let label = charset_of(kind)
         if label.is_empty() { label = css_charset(bytes) }
         if label.is_empty() { label = h.doc.encoding.clone() }
-        let text = html.decode(bytes, label)
+        let text = html5.decode(bytes, label)
         let from: str = if head is .Some(hd) { hd.url.clone() } else { h.view.sheets[ix].url.clone() }
         sheet_text(mut h, ix, text, from)
     } else {
@@ -497,12 +497,12 @@ priv fn build_document(mut h: Host) {
                 h.doc.encoding_named = true
                 text_document(mut h, fetch_utf8(body))
             } else if label.is_empty() {
-                let made = html.decode_guessed(body, guess_for(h.doc.url))
+                let made = html5.decode_guessed(body, guess_for(h.doc.url))
                 h.doc.encoding = made.1.clone()
                 text_document(mut h, made.0)
             } else {
-                let text = html.decode(body, label)
-                h.doc.encoding = html.encoding_name(label) ?? "UTF-8"
+                let text = html5.decode(body, label)
+                h.doc.encoding = html5.encoding_name(label) ?? "UTF-8"
                 h.doc.encoding_named = !h.view.charset.is_empty()
                 text_document(mut h, text)
             }
@@ -538,8 +538,8 @@ priv fn xml_document(mut h: Host, bytes: [u8]) -> bool {
         else if starts(bytes,b"\xEF\xBB\xBF") { "utf-8" }
         else if h.view.charset.is_empty() { xml_encoding(bytes) }
         else { h.view.charset.clone() }
-    h.doc.encoding = html.encoding_name(label) ?? "UTF-8"
-    let parsed = html.parse_xml_checked(html.decode(bytes, h.doc.encoding)) catch { html.XmlError { .. } => return false }
+    h.doc.encoding = html5.encoding_name(label) ?? "UTF-8"
+    let parsed = html5.parse_xml_checked(html5.decode(bytes, h.doc.encoding)) catch { html5.XmlError { .. } => return false }
     h.doc.quirks = .No
     if h.view.parent == NO_SLOT && unstyled_xml(parsed) { xml_source(mut h, parsed); return true }
     let root = h.doc.root

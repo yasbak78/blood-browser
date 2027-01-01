@@ -46,6 +46,6 @@ test "GBK and gb18030 keep legacy two-byte mappings on output only" {
         let text = "\u{e78d}\u{fe10}\u{e843}\u{9fb9}\u{e864}"
         assert legacy_encode(h.network.encodings[i],text,false) == "%A6%D9%A6%D9%FE~%FE~%FE%A0"
         assert legacy_encode(h.network.encodings[i],text,true) == "%A6%D9%A6%D9%FE%7E%FE%7E%FE%A0"
-        assert html.decode([0xa6,0xd9,0xfe,0x7e,0xfe,0xa0],name) == "\u{fe10}\u{9fb9}\u{9fbb}"
+        assert html5.decode([0xa6,0xd9,0xfe,0x7e,0xfe,0xa0],name) == "\u{fe10}\u{9fb9}\u{9fbb}"
     }
 }

@@ -31,7 +31,11 @@ priv fn give(mut rt: js.Runtime, v: js.Value, how: Give, mut b: Book) -> Got {
     }
     if !how.by_value || !(v.is_object() || v.is_symbol()) { return .Json(remote(mut rt, v, how.ctx, mut b)) }
     if v.is_symbol() { return .Failed(cdp_fail("Object couldn't be returned by value")) }
-    let out = std.bytes.Bytes.new()
+    let out = std.bytes.Bytes.with_capacity(256)
+    let kind = if rt.is_callable(v) { "function" } else { "object" }
+    out.push_str("{\"type\":\"")
+    out.push_str(kind)
+    out.push_str("\",\"value\":")
     let most: u32 = 0
     match try by_value(mut rt, v, mut out, 0, mut most) {
         .Ok(_) => {}
@@ -39,8 +43,8 @@ priv fn give(mut rt: js.Runtime, v: js.Value, how: Give, mut b: Book) -> Got {
     }
     // Chrome's wire format gives up here, and libraries rely on its limit.
     if most > MAX_NESTING { return .Failed(cdp_fail("Failed to convert response to JSON: CBOR: stack limit exceeded")) }
-    let kind = if rt.is_callable(v) { "function" } else { "object" }
-    .Json("{\"type\":\"$kind\",\"value\":${out.to_str() ?? "null"}}")
+    out.push_byte('}')
+    .Json(out.to_str() ?? "null")
 }
 
 /// Something to run in a heap.

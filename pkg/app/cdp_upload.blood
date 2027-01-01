@@ -15,7 +15,9 @@ priv fn mime_of(name: str) -> str {
 priv fn set_files(mut p: web.Page, a: NodeAt, files: Vec<str>, allowed: bool, classic: bool = false) fails { CdpError } {
     let all: Vec<web.Upload> = []
     if !allowed { fail cdp_fail("This server doesn't give clients its files: start it with --allow-local-files") }
-    for f in files {
+    for given in files {
+        // Names and paths are split at slashes below.
+        let f = if std.os.target() is .Windows { given.replace("\\", "/") } else { given.clone() }
         let .Some(found) = move p.read_upload(f) else {
             if classic { fail cdp_fail("File not found: $f") }
             // As in Chrome, a file that isn't there can be chosen. Reading it fails.

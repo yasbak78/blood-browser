@@ -140,32 +140,108 @@ priv fn plain_line(mut c:Ctx,mut f:Bfc,mut k:Cont,q:Ifc) -> bool {
         !(t.align is .Start | .Left | .WebkitLeft) || !(t.align_last is .Start) ||
         c.st(k.b).line_clamp != 0 || t.indent != css.Len.Px(0.0) { return false }
     let last = c.segs[it.s1 - 1]
-    if last.sp != 0.0 { return false }
+    let leading = leaded(t)
+    let height = leading.0 + leading.1
+    if !(height > 0.0) { return false }
+    let available = (k.x+k.w)-k.x
     let width:f32 = 0.0
     let ink = false
-    let available = (k.x+k.w)-k.x
     for i in it.s0..it.s1 {
         let seg = c.segs[i]
         if seg.w < 0.0 || seg.sp < 0.0 || seg.sp > seg.w { return false }
         if seg.w > seg.sp { ink = true }
         width += seg.w
     }
-    if !ink || !(width > 0.0 && width <= available + EPS) { return false }
-    let leading = leaded(t)
-    let height = leading.0 + leading.1
-    if !(height > 0.0) { return false }
-    c.resolve(mut f,mut k)
+    if !ink { return false }
+    if last.sp == 0.0 && width > 0.0 && width <= available + EPS {
+        c.resolve(mut f,mut k)
+        if c.resuming { c.laid.push(k.b) }
+        let first = c.t.frags.len().to_u32()
+        let x = k.x
+        let y = f.y
+        c.t.frags.push(Frag { box:it.box,x,y:y+leading.0-t.ascent,w:width,h:t.ascent+t.descent,run:NONE,
+            ascent:t.ascent,text_from:it.from,text_to:last.to,starts:true,ends:true })
+        c.cuts.push(Cut { run:it.run,g0:0,g1:last.g })
+        c.t.boxes[k.b].lines_from = c.t.lines.len().to_u32()
+        c.t.lines.push(Line { x,y,w:width,h:height,baseline:leading.0,from:first,to:first+1 })
+        c.t.boxes[k.b].lines_to = c.t.lines.len().to_u32()
+        f.y = y + height
+        return true
+    }
+    if !(t.ws is .Normal) || !(t.overflow_wrap is .Normal) || t.word_break is .BreakWord || t.balance || t.pretty { return false }
+    let text_bytes: [u8] = c.t.text.view_of()
+    for i in it.s0..it.s1 {
+        let seg = c.segs[i]
+        if seg.w <= seg.sp || seg.brk == 3 { return false }
+        if t.trims && seg.to > it.from {
+            let at = seg.to.to_u64()
+            while at > it.from.to_u64() && text_bytes[at - 1] == ' ' { at -= 1 }
+            if at > it.from.to_u64() && text_bytes[at - 1] >= 128 { return false }
+        }
+    }
+    c.resolve(mut f, mut k)
     if c.resuming { c.laid.push(k.b) }
-    let first = c.t.frags.len().to_u32()
     let x = k.x
     let y = f.y
-    c.t.frags.push(Frag { box:it.box,x,y:y+leading.0-t.ascent,w:width,h:t.ascent+t.descent,run:NONE,
-        ascent:t.ascent,text_from:it.from,text_to:last.to,starts:true,ends:true })
-    c.cuts.push(Cut { run:it.run,g0:0,g1:last.g })
-    c.t.boxes[k.b].lines_from = c.t.lines.len().to_u32()
-    c.t.lines.push(Line { x,y,w:width,h:height,baseline:leading.0,from:first,to:first+1 })
+    let asc = t.ascent
+    let fh = t.ascent + t.descent
+    let dy_frag = leading.0 - asc
+    let lines_from = c.t.lines.len().to_u32()
+    let s = it.s0
+    let g0: u32 = 0
+    let t0 = it.from
+    while s < it.s1 {
+        let used: f32 = 0.0
+        let op_s = s
+        let op_w: f32 = 0.0
+        let has_op = false
+        let j = s
+        let broke = false
+        while j < it.s1 {
+            let sg = c.segs[j]
+            if used + sg.w - sg.sp > available + EPS && sg.w > sg.sp && has_op {
+                broke = true
+                break
+            }
+            used += sg.w
+            j += 1
+            if sg.brk != 0 {
+                has_op = true
+                op_s = j
+                op_w = used
+            }
+        }
+        let end_s = if broke { op_s } else { it.s1 }
+        let w = if broke { op_w } else { used }
+        let last_sg = c.segs[end_s - 1]
+        let g1 = last_sg.g
+        let t1 = last_sg.to
+        let trail = last_sg.sp
+        let line_w = up64(w)
+        if trail > 0.0 {
+            let kept = w - trail
+            let after = up64(kept) - kept
+            let gone = trail + (line_w - w) - after
+            w = kept
+            line_w -= gone
+            let n: u32 = 0
+            while t1 - n > t0 && text_bytes[(t1 - n - 1).to_u64()] == ' ' { n += 1 }
+            t1 -= n
+            g1 -= if n <= g1 - g0 { n } else { 0 }
+        }
+        let fr = c.t.frags.len().to_u32()
+        c.t.frags.push(Frag { box: it.box, x, y: y + dy_frag, w, h: fh, run: NONE,
+            ascent: asc, text_from: t0, text_to: t1, starts: g0 == 0, ends: end_s == it.s1 })
+        c.cuts.push(Cut { run: it.run, g0, g1 })
+        c.t.lines.push(Line { x, y, w: line_w, h: height, baseline: leading.0, from: fr, to: fr + 1 })
+        y += height
+        s = end_s
+        g0 = last_sg.g
+        t0 = last_sg.to
+    }
+    c.t.boxes[k.b].lines_from = lines_from
     c.t.boxes[k.b].lines_to = c.t.lines.len().to_u32()
-    f.y = y + height
+    f.y = y
     true
 }
 
@@ -1474,6 +1550,33 @@ pub fn Ctx.measure_lines(mut c: Ctx, b: u32, q: Ifc, beside: f32) -> (f32, f32) 
     let join_images = c.quirks && c.t.boxes[b].kind is .TableCell && c.st(b).width is .Auto
     let rtx = c.ls[c.w[b].ls].text
     let indent = sane(c.len(c.ts[rtx].indent, 0.0))
+    if q.to - q.from == 1 && !q.has_boxes && beside == 0.0 && indent == 0.0 {
+        let it = c.items[q.from]
+        if it.k is .Text {
+            let t = c.ts[it.tx]
+            if !(t.overflow_wrap is .Anywhere || t.word_break is .BreakWord) {
+                let lo: f32 = 0.0
+                let piece: f32 = 0.0
+                let line: f32 = 0.0
+                let hang: f32 = 0.0
+                let spaced = false
+                for s in it.s0..it.s1 {
+                    let sg = c.segs[s]
+                    piece += sg.w
+                    line += sg.w
+                    if sg.w > 0.0 { hang = sg.sp; spaced = true }
+                    if sg.brk != 0 {
+                        lo = fmax(lo, piece - sg.sp + (if sg.brk == 3 { t.hyphen } else { 0.0 }))
+                        piece = 0.0
+                    }
+                }
+                let words = up64(fmax(line - hang, 0.0))
+                let hi_line = up64(line)
+                let tail = if spaced && hang > 0.0 { hi_line - words } else { 0.0 }
+                return (up64(fmax(lo, piece - hang)), up64(fmax(0.0, hi_line - tail)))
+            }
+        }
+    }
     let lo: f32 = 0.0
     let hi: f32 = 0.0
     // The unbreakable piece being gathered, and the unbroken line.

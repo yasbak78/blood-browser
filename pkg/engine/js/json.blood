@@ -7,7 +7,7 @@ namespace js.json
 pub enum Kind { Null, True, False, Number, String, Object, Array, EndObject, EndArray, Colon, Comma, Eof }
 
 @derive(Copy)
-pub struct Token { pub kind: Kind, pub start: u64, pub end: u64, pub escaped: bool = false }
+pub struct Token { pub kind: Kind, pub start: u64, pub end: u64, pub escaped: bool = false, pub ascii: bool = true, pub is_int: bool = false }
 
 @derive(Copy)
 pub struct Bad { pub at: u64 }
@@ -15,28 +15,36 @@ pub struct Bad { pub at: u64 }
 @inline
 priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
 
-priv fn number(b: [u8], start: u64) -> u64 fails { Bad } {
+priv fn number(b: [u8], start: u64) -> (u64, bool) fails { Bad } {
     let i = start
-    if b[i] == '-' { i += 1 }
-    if i == b.len() || !digit(b[i]) { fail Bad { at: i } }
+    let n = b.len()
+    let neg = b[i] == '-'
+    if neg { i += 1 }
+    if i == n || !digit(b[i]) { fail Bad { at: i } }
+    let digits_start = i
     if b[i] == '0' {
         i += 1
-        if i < b.len() && digit(b[i]) { fail Bad { at: i } }
+        if i < n && digit(b[i]) { fail Bad { at: i } }
     } else {
-        while i < b.len() && digit(b[i]) { i += 1 }
+        while i < n && digit(b[i]) { i += 1 }
     }
-    if i < b.len() && b[i] == '.' {
+    let frac_or_exp = false
+    if i < n && b[i] == '.' {
+        frac_or_exp = true
         i += 1
-        if i == b.len() || !digit(b[i]) { fail Bad { at: i } }
-        while i < b.len() && digit(b[i]) { i += 1 }
+        if i == n || !digit(b[i]) { fail Bad { at: i } }
+        while i < n && digit(b[i]) { i += 1 }
     }
-    if i < b.len() && (b[i] | 32) == 'e' {
+    if i < n && (b[i] | 32) == 'e' {
+        frac_or_exp = true
         i += 1
-        if i < b.len() && (b[i] == '-' || b[i] == '+') { i += 1 }
-        if i == b.len() || !digit(b[i]) { fail Bad { at: i } }
-        while i < b.len() && digit(b[i]) { i += 1 }
+        if i < n && (b[i] == '-' || b[i] == '+') { i += 1 }
+        if i == n || !digit(b[i]) { fail Bad { at: i } }
+        while i < n && digit(b[i]) { i += 1 }
     }
-    i
+    // Plain integer fitting strictly in i32 (up to 9 digits), excluding -0.
+    let is_int = !frac_or_exp && (i - digits_start) <= 9 && !(neg && b[digits_start] == '0')
+    (i, is_int)
 }
 
 priv fn escape(b: [u8], mut at: u64) -> u16 fails { Bad } {
@@ -71,18 +79,23 @@ priv fn raw_surrogate(b: [u8], i: u64) -> bool {
 
 priv fn string_span(b: [u8], start: u64) -> Token fails { Bad } {
     let i = start + 1
+    let n = b.len()
     let escaped = false
-    while i < b.len() {
+    let ascii = true
+    while i < n {
         let c = b[i]
-        if c == '"' { return Token { kind: .String, start, end: i + 1, escaped } }
+        if c >= 32 && c < 128 && c != '"' && c != '\\' { i += 1; continue }
+        if c == '"' { return Token { kind: .String, start, end: i + 1, escaped, ascii } }
         if c < 32 { fail Bad { at: i } }
         if c == '\\' {
             escaped = true
             i += 1
             let _ = escape(b, mut i)?
-        } else if c < 128 { i += 1 }
-        else if raw_surrogate(b, i) { i += 3 }
-        else { i += std.bytes.utf8_step(b, i) catch { std.Malformed { at } => fail Bad { at } } }
+        } else {
+            ascii = false
+            if raw_surrogate(b, i) { i += 3 }
+            else { i += std.bytes.utf8_step(b, i) catch { std.Malformed { at } => fail Bad { at } } }
+        }
     }
     fail Bad { at: i }
 }
@@ -117,21 +130,24 @@ pub fn unquote(b: [u8], mut out: Vec<u16>) fails { Bad } {
     }
 }
 
+@inline
 pub fn scan(b: [u8], at: u64) -> Token fails { Bad } {
     let i = at
-    while i < b.len() && b[i] is ' ' | '\n' | '\r' | '\t' { i += 1 }
-    if i >= b.len() { return Token { kind: .Eof, start: b.len(), end: b.len() } }
+    let n = b.len()
+    while i < n && b[i] <= 32 && (b[i] == ' ' || b[i] == '\n' || b[i] == '\r' || b[i] == '\t') { i += 1 }
+    if i >= n { return Token { kind: .Eof, start: n, end: n } }
     let end = i + 1
+    let is_int = false
     let kind: Kind = match b[i] {
         '"' => return string_span(b, i)?
         '{' => .Object, '}' => .EndObject, '[' => .Array, ']' => .EndArray, ':' => .Colon, ',' => .Comma
-        't' if i + 4 <= b.len() && b[i..i + 4].eq(b"true") => { end = i + 4; .True }
-        'n' if i + 4 <= b.len() && b[i..i + 4].eq(b"null") => { end = i + 4; .Null }
-        'f' if i + 5 <= b.len() && b[i..i + 5].eq(b"false") => { end = i + 5; .False }
-        c if c == '-' || digit(c) => { end = number(b, i)?; .Number }
+        't' if i + 4 <= n && b[i..i + 4].eq(b"true") => { end = i + 4; .True }
+        'n' if i + 4 <= n && b[i..i + 4].eq(b"null") => { end = i + 4; .Null }
+        'f' if i + 5 <= n && b[i..i + 5].eq(b"false") => { end = i + 5; .False }
+        c if c == '-' || digit(c) => { let (e, exact_int) = number(b, i)?; end = e; is_int = exact_int; .Number }
         _ => fail Bad { at: i }
     }
-    Token { kind, start: i, end }
+    Token { kind, start: i, end, is_int }
 }
 
 @derive(Copy, Eq)
@@ -221,21 +237,32 @@ priv fn plain_prefix(s: [u8]) -> u64 {
 }
 
 /// QuoteJSONString over Latin-1, copying plain ASCII spans in bulk.
-pub fn quote_latin1(mut out: std.bytes.Bytes, s: [u8]) {
+/// Returns true if only ASCII bytes were appended.
+@inline
+pub fn quote_latin1_ascii(mut out: std.bytes.Bytes, s: [u8]) -> bool {
+    let n = s.len()
     out.push_byte('"')
     let start: u64 = 0
+    let ascii = true
     for i in plain_prefix(s)..s.len() {
         let c = s[i]
-        if c >= 32 && c < 128 && c != '"' && c != '\\' { continue }
+        if c.wrapping_sub(32) < 96 && c != '"' && c != '\\' { continue }
         if start < i { out.push_bytes(s[start..i]) }
         if c < 128 { escaped_unit(mut out, c.to_u16()) } else {
+            ascii = false
             out.push_byte(0xc0 | (c >> 6))
             out.push_byte(0x80 | (c & 63))
         }
         start = i + 1
     }
-    if start < s.len() { out.push_bytes(s[start..]) }
+    if start < n { out.push_bytes(s[start..n]) }
     out.push_byte('"')
+    ascii
+}
+
+/// QuoteJSONString over Latin-1, copying plain ASCII spans in bulk.
+pub fn quote_latin1(mut out: std.bytes.Bytes, s: [u8]) {
+    let _ = quote_latin1_ascii(mut out, s)
 }
 
 /// Emit well-formed UTF-8. Only unpaired surrogates need a Unicode escape.

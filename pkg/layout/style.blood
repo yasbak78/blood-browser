@@ -484,7 +484,7 @@ pub fn Ctx.anon_style(mut c: Ctx, text: u32, style: u32, display: css.Display) -
         .FlowRoot => 7
         _ => 0
     }
-    if c.anon.get_view((text, tag)) is .Some(i) { return i.to_owned() }
+    if c.anon.get_view((text, tag)) is .Some(i) { return i }
     let at = c.ls.len().to_u32()
     c.ls.push(LStyle { style, text, display })
     c.anon.insert((text, tag), at)

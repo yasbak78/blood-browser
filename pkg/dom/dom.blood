@@ -63,7 +63,7 @@ pub struct Node {
     /// How many children it has, so that a list of them can be counted, or read from its end, for free.
     pub kids: u32 = 0
     /// Next element with the same `id` in the index behind `by_id`.
-    priv id_next: base.NodeId = base.NO_NODE
+    pub id_next: base.NodeId = base.NO_NODE
     /// `ownerDocument`: scripts can make more documents, which live in the same arena (docs.blood).
     pub owner: base.NodeId = base.NodeId { ix: 0 }
     pub flags: u32 = 0
@@ -170,7 +170,7 @@ pub struct Document {
     pub watch_places: bool = false
     pub places: Vec<Place> = []
     /// By atom: the first element with that `id`, in no order and in the tree or not.
-    priv id_heads: Vec<base.NodeId> = []
+    pub id_heads: Vec<base.NodeId> = []
     /// Documents scripts made, by the index of their node.
     pub more: Map<u32, DocInfo> = Map.new()
     /// A table can separate a control from the parser's form element pointer.

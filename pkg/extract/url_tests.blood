@@ -41,7 +41,7 @@ test "Unicode hosts use their ASCII URL spelling" {
 }
 
 test "links deduplicate Unicode and ACE host spellings" {
-    let d = html.parse("<a href='//münchen.test:8443/tee'>First</a><a href='/tee'>Second</a>", html.Options { charset: "utf-8" })
+    let d = html5.parse("<a href='//münchen.test:8443/tee'>First</a><a href='/tee'>Second</a>", html5.Options { charset: "utf-8" })
     d.url = "https://xn--mnchen-3ya.test:8443/"
     let got = links(d,.None,Options {})
     assert got.len() == 1

@@ -8,7 +8,7 @@ is the last html5lib-tests commit before the tree fixtures moved to WPT.
 ```sh
 blood pkg fetch
 tests/html5lib/fetch.sh
-blood test pkg/html pkg/dom --release --slowest 5
+blood test pkg/html5 pkg/dom --release --slowest 5
 tests/html5lib/run.py
 tests/html5lib/run.py --shard 1/4 -v
 tests/html5lib/run.py --chunk-size 1
@@ -20,7 +20,7 @@ tests/html5lib/run.py --bench /path/to/*.html
 
 Shards are one-based and partition the expanded cases before filename filtering.
 The runner exits nonzero for **any** mismatch. No expected-failure list.
-It builds a disposable Blood workspace from base/dom/html. Only the conformance
+It builds a disposable Blood workspace from base/dom/html5. Only the conformance
 binary adds a tokenizer sink at the tree-builder callbacks. The benchmark and
 mutation binaries do not instrument the parser. The Python side reads fixtures,
 compares results and translates the limited scripted fixture operations (literal
@@ -86,7 +86,7 @@ tests/html5lib/run.py --mutate /tmp/dl/e/*.html
   Valid UTF-8 alone is not a declaration. Use `parse_text` for text already
   decoded. Whole-input `parse` replays a late incompatible charset; streaming
   callers retain the original bytes and restart with `Parser.late_encoding()`
-  if nonempty. See `pkg/html/parser.blood` for the nested write protocol.
+  if nonempty. See `pkg/html5/parser.blood` for the nested write protocol.
 * The open stack is iterative. Beyond 512 open elements ordinary children are
   placed as siblings to protect downstream consumers. Equal-formatting-entry
   searches are limited to 256 entries. Selectedcontent cloning has a 16 MiB

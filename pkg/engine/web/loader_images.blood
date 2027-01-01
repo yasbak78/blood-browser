@@ -284,7 +284,7 @@ priv fn readable_picture(mut h: Host, url: str, priority: net.Priority, credenti
 priv fn want_picture(mut h: Host, url: str, priority: net.Priority, mode: net.Mode = .NoCors, credentials: net.Credentials = .Include, reader: str = "", key: str = "", rule: str = "") -> u32 {
     let name = if key.is_empty() { url } else { key }
     if h.image_ix.get_view(name) is .Some(known) {
-        let ix = known.to_owned()
+        let ix = known
         if h.images[ix].state is .Done { h.view.ready_images.insert(ix) }
         // An eager consumer of a preload takes over the load obligation.
         if h.view.passive_images.remove(ix) { h.view.pending += 1 }
@@ -309,7 +309,7 @@ priv fn image_arrived(mut h: Host, ix: u32, move bytes: Option<Vec<u8>>, content
     if move bytes is .Some(b) {
         let type_hint = sniff(b)
         if essence(content_type) == "image/svg+xml" || type_hint == "image/svg+xml" || type_hint == "text/xml" {
-            let d = html.parse(b, html.Options { charset: "utf-8" })
+            let d = html5.parse(b, html5.Options { charset: "utf-8" })
             if svg_document_root(d).is_some() {
                 h.images[ix].svg = true
                 embedded_pictures(mut h, d)
@@ -418,7 +418,7 @@ priv fn embedded_bytes(url: str) -> Option<Vec<u8>> {
 priv fn put_picture(mut h: Host, ix: u32, move p: paint.Picture) {
     let url = base.own(h.images[ix].name())
     if h.pictures.by_url.get_view(url) is .Some(at) {
-        h.pictures.items[at.to_owned()] = move p
+        h.pictures.items[at] = move p
         return
     }
     let k = h.pictures.items.len().to_u32()

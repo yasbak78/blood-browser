@@ -36,6 +36,11 @@ priv struct Item {
 @derive(Copy)
 priv struct FragAt { block: u32, line: u32, frag: u32 }
 
+priv const PHASE_BLOCKS: u8 = 1
+priv const PHASE_FLOATS: u8 = 2
+priv const PHASE_FOREGROUND: u8 = 4
+priv const PHASE_OUTLINES: u8 = 8
+
 priv struct Scene {
     spatial: Map<u32,Spatial> = Map.new()
     projections: Map<u32,Projection> = Map.new()
@@ -50,6 +55,8 @@ priv struct Scene {
     ink: Vec<base.Rect>
     /// Boxes in tree order.
     order: Vec<u32>
+    /// Per-box painting phase bitmask: low 4 bits = self or same-layer descendants, high 4 bits = same-layer descendants.
+    flags: Vec<u8>
     /// Boxes whose background was moved to the canvas, and whose `overflow` was moved to the viewport.
     dark_canvas: bool = false
     canvas_bg: u32
@@ -134,6 +141,7 @@ priv fn build(tree: layout.Tree, doc: dom.Document, st: css.Styles) -> Scene {
     let sc = Scene {
         overrides: Map.new(), inherited: Map.new()
         at: std.Vec.with_capacity(n), layer: std.Vec.with_capacity(n), items: [], ink: std.Vec.with_capacity(n), order: std.Vec.with_capacity(n)
+        flags: Vec.filled(n, 0)
         canvas_bg: NONE, viewport_overflow: NONE
     }
     for i in 0..st.resolved.len() {
@@ -339,13 +347,41 @@ priv fn measure_ink(tree: layout.Tree, st: css.Styles, mut sc: Scene) {
     while i > 0 {
         i -= 1
         let b = sc.order[i]
-        // The viewport has no computed style. Item zero is always visited.
-        if b == 0 { continue }
-        let r = base.Rect { x: sc.at[b].x, y: sc.at[b].y, w: tree.boxes[b].w, h: tree.boxes[b].h }
+        let bx: view layout.LBox = tree.boxes[b]
+        let bk = bx.kind
+        let atomic_kids = bk is .Flex | .Grid
+        let kids_bits: u8 = 0
+        let mine = sc.layer[b]
+        if b == 0 {
+            let c = bx.first
+            while c != NONE {
+                if sc.layer[c] == mine {
+                    let cb: view layout.LBox = tree.boxes[c]
+                    let ck = cb.kind
+                    if !(ck is .Text | .Break | .WordBreak) {
+                        if ck is .Marker && !used_text(sc,st,used_style(sc,st,cb.style).text).list_inside {
+                            kids_bits |= PHASE_FOREGROUND
+                        } else if atomic_kids {
+                            kids_bits |= PHASE_FOREGROUND
+                        } else if ck is .Inline {
+                            kids_bits |= sc.flags[c] >> 4
+                        } else if !(used_style(sc,st,cb.style).float is .None) && cb.node.is_some() {
+                            kids_bits |= PHASE_FLOATS
+                        } else if !cb.inline_level {
+                            kids_bits |= sc.flags[c] & 0x0F
+                        }
+                    }
+                }
+                c = tree.boxes[c].next
+            }
+            sc.flags[0] = (kids_bits << 4) | kids_bits
+            continue
+        }
+        let r = base.Rect { x: sc.at[b].x, y: sc.at[b].y, w: bx.w, h: bx.h }
         let inner = EMPTY
-        let ox = sc.at[b].x - tree.boxes[b].scroll_x
-        let oy = sc.at[b].y - tree.boxes[b].scroll_y
-        for l in tree.boxes[b].lines_from..tree.boxes[b].lines_to {
+        let ox = sc.at[b].x - bx.scroll_x
+        let oy = sc.at[b].y - bx.scroll_y
+        for l in bx.lines_from..bx.lines_to {
             for f in tree.lines[l].from..tree.lines[l].to {
                 let fr = tree.frags[f]
                 let q = base.Rect { x: ox + fr.x, y: oy + fr.y, w: fr.w, h: fr.h }
@@ -356,17 +392,47 @@ priv fn measure_ink(tree: layout.Tree, st: css.Styles, mut sc: Scene) {
                 sc.ink[fr.box] = sc.ink[fr.box].union(reach)
             }
         }
-        let c = tree.boxes[b].first
+        let c = bx.first
         while c != NONE {
-            if sc.layer[c] == sc.layer[b] { inner = inner.union(sc.ink[c]) }
+            if sc.layer[c] == mine {
+                inner = inner.union(sc.ink[c])
+                let cb: view layout.LBox = tree.boxes[c]
+                let ck = cb.kind
+                if !(ck is .Text | .Break | .WordBreak) {
+                    if ck is .Marker && !used_text(sc,st,used_style(sc,st,cb.style).text).list_inside {
+                        kids_bits |= PHASE_FOREGROUND
+                    } else if atomic_kids {
+                        kids_bits |= PHASE_FOREGROUND
+                    } else if ck is .Inline {
+                        kids_bits |= sc.flags[c] >> 4
+                    } else if !(used_style(sc,st,cb.style).float is .None) && cb.node.is_some() {
+                        kids_bits |= PHASE_FLOATS
+                    } else if !cb.inline_level {
+                        kids_bits |= sc.flags[c] & 0x0F
+                    }
+                }
+            }
             c = tree.boxes[c].next
         }
-        let s: view css.ComputedStyle = used_style(sc,st,tree.boxes[b].style)
-        let boxed = !(tree.boxes[b].kind is .Inline | .Text)
+        let s: view css.ComputedStyle = used_style(sc,st,bx.style)
+        let boxed = !(bk is .Inline | .Text)
         if boxed && b != 0 && b != sc.viewport_overflow && clips_overflow(s) { inner = clip_axes(s, inner, r) }
-        if tree.boxes[b].kind is .Marker | .Replaced { inner = inner.union(grow(r, st.texts[s.text].size)) }
+        if bk is .Marker | .Replaced { inner = inner.union(grow(r, st.texts[s.text].size)) }
         let own = if boxed { own_ink(s, r) } else { EMPTY }
+        let self_bits: u8 = 0
+        if !(bk is .Inline) {
+            if bk is .Table { self_bits |= PHASE_BLOCKS }
+            if bk is .Replaced | .Marker || bx.lines_from < bx.lines_to { self_bits |= PHASE_FOREGROUND }
+            if !(bk is .Viewport | .Text | .Marker) && (bx.node.is_some() || !(bx.pseudo is .None)) {
+                if (b != sc.canvas_bg && has_background(s)) || has_border(s) || !s.box_shadows.is_empty()
+                    || shows(s.column_rule) || resolved(st,bx.style,css.prop.BORDER_IMAGE_SOURCE).is_some() {
+                    self_bits |= PHASE_BLOCKS
+                }
+                if has_outline(s) { self_bits |= PHASE_OUTLINES }
+            }
+        }
         sc.ink[b] = sc.ink[b].union(own).union(inner)
+        sc.flags[b] = (kids_bits << 4) | (self_bits | kids_bits)
     }
     // A context's items come after it, so going backwards sees them first.
     let k = sc.items.len()

@@ -27,7 +27,7 @@ rm -rf "$out"
 mkdir -p "$out/pkg"
 cp "$here"/*.blood "$out/pkg/"
 for f in num num_math num_pow num_sum bigint date date_parse json; do cp "$root/pkg/engine/js/$f.blood" "$out/pkg/"; done
-printf 'Workspace { members: ["."], toolchain: "0.0.21" }\n' > "$out/pkg/workspace.blood"
+printf 'Workspace { members: ["."], toolchain: "0.0.28" }\n' > "$out/pkg/workspace.blood"
 (cd "$out/pkg" && blood build jsnum.main -o "$out/jsnum")
 if [ "$groups" = bench ]; then exec "$out/jsnum" bench; fi
 for g in $groups; do

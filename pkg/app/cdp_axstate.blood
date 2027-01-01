@@ -20,10 +20,10 @@ priv fn ax_field(rt: js.Runtime, n: base.NodeId) -> AxControl {
 }
 
 /// `bad` and `held` are what `ax_field` says of a form control. A text field without text isn't invalid yet.
-priv fn ax_invalid(h: web.Host, n: base.NodeId, bad: bool, held: str) -> bool {
+priv fn ax_invalid(h: web.Host, l: AxLabels, n: base.NodeId, bad: bool, held: str) -> bool {
     let said = aria_text(h, n, "aria-invalid")
     if said != "" { return said != "false" }
-    bad && !(ax_typed(h.doc, n) && held == "")
+    bad && !(ax_typed(h.doc, l, n) && held == "")
 }
 
 /// The level of a heading.

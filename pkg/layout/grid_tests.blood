@@ -638,3 +638,38 @@ test "a spanning definite height widens flexible rows but auto height ignores it
         assert rect(t,b).y == want
     }
 }
+
+test "dense placement backfills across many rows and definite tracks stretch percentage children" {
+    let p = page()
+    let g = grid_spec([.MinMax { min:px(0.0),max:.Auto,max_fr:1.0 },.MinMax { min:px(0.0),max:.Auto,max_fr:1.0 },.MinMax { min:px(0.0),max:.Auto,max_fr:1.0 }])
+    g.dense = true
+    g.auto_rows = [.Size(px(40.0))]
+    let s = grid_box(move g)
+    s.width = px(320.0)
+    let root = add(mut p,0,move s)
+    let hdr = style(.Block)
+    hdr.grid_column = (.Line(1),.Line(4))
+    hdr.grid_row = (.Line(1),.Line(2))
+    let header = add(mut p,root,move hdr)
+    let kids:Vec<u32> = []
+    for i in 0..90 {
+        let item = style(.Block)
+        if i % 2 == 0 { item.grid_column = (.Auto,.Span(2)) }
+        let cell = add(mut p,root,move item)
+        if i == 0 {
+            let inner = style(.Block)
+            inner.height = .Len(.Pct(50.0))
+            let _ = add(mut p,cell,move inner)
+        }
+        kids.push(cell)
+    }
+    let t = solve(p)
+    assert rect(t,header) == base.Rect { x:0.0,y:0.0,w:320.0,h:40.0 }
+    // Even items span 2 cols (cols 0..2), odd items backfill col 2 on the same row.
+    assert t.boxes[t.of_node[kids[0]]].row == 1 && t.boxes[t.of_node[kids[0]]].col == 0
+    assert t.boxes[t.of_node[kids[1]]].row == 1 && t.boxes[t.of_node[kids[1]]].col == 2
+    assert t.boxes[t.of_node[kids[88]]].row == 45 && t.boxes[t.of_node[kids[88]]].col == 0
+    assert t.boxes[t.of_node[kids[89]]].row == 45 && t.boxes[t.of_node[kids[89]]].col == 2
+    let first_child = t.boxes[t.of_node[kids[0]]].first
+    assert t.boxes[first_child].h == 20.0
+}

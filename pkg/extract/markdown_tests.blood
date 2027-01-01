@@ -34,7 +34,7 @@ test "blank and data image placeholders do not hide a lazy URL" {
         (r#"<picture><source srcset="large.jpg 2x"><img alt=x src=" "></picture>"#, "large.jpg"),
         (r#"<img alt=x src="data-photo.jpg" data-src="other.jpg">"#, "data-photo.jpg"),
     ] {
-        let d = html.parse(t.0, html.Options { charset: "utf-8" })
+        let d = html5.parse(t.0, html5.Options { charset: "utf-8" })
         d.url = "https://example.org/fruit/"
         assert markdown(d, .None, Options {}) == "![x](https://example.org/fruit/${t.1})\n"
     }

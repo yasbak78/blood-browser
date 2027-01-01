@@ -20,53 +20,116 @@ priv struct Table {
 priv fn table_parts(mut c:Ctx,b:u32) -> Table {
     let tx = c.tx(b)
     let t = Table { gap:if tx.collapse_borders { 0.0 } else { tx.spacing.w }, vertical:if tx.collapse_borders { 0.0 } else { tx.spacing.h } }
-    for phase in 0..3 {
-        let at = c.t.boxes[b].first
-        while at != NONE {
-            let display = c.st(at).display
-            let order = if display is .TableHeaderGroup { 0 } else if display is .TableFooterGroup { 2 } else { 1 }
-            if phase == order {
-                match c.t.boxes[at].kind {
-                    .TableRow => t.rows.push(at)
-                    .TableGroup => {
-                        let start = t.rows.len()
-                        let j = c.t.boxes[at].first
-                        while j != NONE {
-                            if c.t.boxes[j].kind is .TableRow { t.rows.push(j) }
-                            j = c.t.boxes[j].next
-                        }
-                        // A retained group with no rows will not be positioned by
-                        // the row loop. Drop its old rectangle and relative offset.
-                        if t.rows.len() == start {
-                            c.t.boxes[at].x = 0.0
-                            c.t.boxes[at].y = 0.0
-                            c.t.boxes[at].w = 0.0
-                            c.t.boxes[at].h = 0.0
-                            c.w[at].rx = 0.0
-                            c.w[at].ry = 0.0
-                        }
+    let heads:Vec<u32> = []
+    let foots:Vec<u32> = []
+    let cap_h:Vec<u32> = []
+    let cap_f:Vec<u32> = []
+    let col_h:Vec<u32> = []
+    let col_f:Vec<u32> = []
+    let at = c.t.boxes[b].first
+    while at != NONE {
+        let display = c.st(at).display
+        let order: u8 = if display is .TableHeaderGroup { 0 } else if display is .TableFooterGroup { 2 } else { 1 }
+        match c.t.boxes[at].kind {
+            .TableRow => {
+                if order == 0 { heads.push(at) }
+                else if order == 2 { foots.push(at) }
+                else { t.rows.push(at) }
+            }
+            .TableGroup => {
+                let start = if order == 0 { heads.len() } else if order == 2 { foots.len() } else { t.rows.len() }
+                let j = c.t.boxes[at].first
+                while j != NONE {
+                    if c.t.boxes[j].kind is .TableRow {
+                        if order == 0 { heads.push(j) }
+                        else if order == 2 { foots.push(j) }
+                        else { t.rows.push(j) }
                     }
-                    .TableCaption => t.captions.push(at)
-                    .TableColumn => {
-                        let j = c.t.boxes[at].first
-                        if j == NONE { j = at }
-                        while j != NONE && t.columns.len() < COLUMN_LIMIT {
-                            if c.t.boxes[j].kind is .TableColumn {
-                                for k in 0..c.t.boxes[j].col_span {
-                                    if t.columns.len() >= COLUMN_LIMIT { break }
-                                    t.columns.push(j)
-                                }
-                            }
-                            if j == at { break }
-                            j = c.t.boxes[j].next
-                        }
-                    }
-                    _ => {}
+                    j = c.t.boxes[j].next
+                }
+                // A retained group with no rows will not be positioned by
+                // the row loop. Drop its old rectangle and relative offset.
+                let end = if order == 0 { heads.len() } else if order == 2 { foots.len() } else { t.rows.len() }
+                if end == start {
+                    c.t.boxes[at].x = 0.0
+                    c.t.boxes[at].y = 0.0
+                    c.t.boxes[at].w = 0.0
+                    c.t.boxes[at].h = 0.0
+                    c.w[at].rx = 0.0
+                    c.w[at].ry = 0.0
                 }
             }
-            at = c.t.boxes[at].next
+            .TableCaption => {
+                if order == 0 { cap_h.push(at) }
+                else if order == 2 { cap_f.push(at) }
+                else { t.captions.push(at) }
+            }
+            .TableColumn => {
+                if order == 0 { col_h.push(at) }
+                else if order == 2 { col_f.push(at) }
+                else {
+                    let j = c.t.boxes[at].first
+                    if j == NONE { j = at }
+                    while j != NONE && t.columns.len() < COLUMN_LIMIT {
+                        if c.t.boxes[j].kind is .TableColumn {
+                            for k in 0..c.t.boxes[j].col_span {
+                                if t.columns.len() >= COLUMN_LIMIT { break }
+                                t.columns.push(j)
+                            }
+                        }
+                        if j == at { break }
+                        j = c.t.boxes[j].next
+                    }
+                }
+            }
+            _ => {}
         }
+        at = c.t.boxes[at].next
     }
+    if !heads.is_empty() {
+        heads.append_move(move t.rows)
+        t.rows = move heads
+    }
+    if !foots.is_empty() { t.rows.append_move(move foots) }
+    if !cap_h.is_empty() {
+        cap_h.append_move(move t.captions)
+        t.captions = move cap_h
+    }
+    if !cap_f.is_empty() { t.captions.append_move(move cap_f) }
+    if !col_h.is_empty() || !col_f.is_empty() {
+        let all:Vec<u32> = []
+        for x in col_h {
+            let j = c.t.boxes[x].first
+            if j == NONE { j = x }
+            while j != NONE && all.len() < COLUMN_LIMIT {
+                if c.t.boxes[j].kind is .TableColumn {
+                    for k in 0..c.t.boxes[j].col_span {
+                        if all.len() >= COLUMN_LIMIT { break }
+                        all.push(j)
+                    }
+                }
+                if j == x { break }
+                j = c.t.boxes[j].next
+            }
+        }
+        for x in t.columns { if all.len() < COLUMN_LIMIT { all.push(x) } }
+        for x in col_f {
+            let j = c.t.boxes[x].first
+            if j == NONE { j = x }
+            while j != NONE && all.len() < COLUMN_LIMIT {
+                if c.t.boxes[j].kind is .TableColumn {
+                    for k in 0..c.t.boxes[j].col_span {
+                        if all.len() >= COLUMN_LIMIT { break }
+                        all.push(j)
+                    }
+                }
+                if j == x { break }
+                j = c.t.boxes[j].next
+            }
+        }
+        t.columns = move all
+    }
+    t.cells.reserve(t.rows.len() * 2)
     let busy:Vec<u32> = []
     let end:u32 = 0
     for i in 0..t.rows.len().to_u32() {
@@ -189,7 +252,9 @@ priv fn captions(mut c:Ctx,t:Table,b:u32,w:f32,top:f32,bottom:bool) -> f32 {
 /// horizontal text cell, the general height constraints reduce to bp..∞.
 /// Reuse plain_line for a single fitting run and cache as for layout_box.
 priv fn natural_cell(mut c:Ctx,b:u32,w:f32,cw:f32,ch:f32) -> bool {
-    if c.w[b].measure != NONE || !c.has(b,W_INLINE) || c.has(b,W_BUTTON) { return false }
+    if !c.leaves.index.is_empty() && b < c.leaves.index.len() && c.leaves.index[b] != NONE { return false }
+    if c.w[b].measure != NONE && !c.measures[c.w[b].measure].out.is_nan() { return false }
+    if !c.has(b,W_INLINE) || c.has(b,W_BUTTON) { return false }
     let l = c.st(b)
     if l.trim != 0 || l.pct_edges || !(l.height is .Auto) || !(l.min_height is .Auto) || !(l.max_height is .None) ||
         l.aspect > 0.0 || l.contain & 17 != 0 || !(c.tx(b).mode is .HorizontalTb) { return false }

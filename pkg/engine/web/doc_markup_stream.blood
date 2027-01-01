@@ -53,5 +53,5 @@ priv fn fill_document(mut rt: js.Runtime, doc: base.NodeId, text: str) {
         let n = rt.host.doc.nodes[doc.ix].first
         rt.host.doc.remove(n)
     }
-    if !text.is_empty() { parse_into(mut rt, doc, text, html.Options { shadow_roots: false }) }
+    if !text.is_empty() { parse_into(mut rt, doc, text, html5.Options { shadow_roots: false }) }
 }

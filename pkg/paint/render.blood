@@ -9,7 +9,7 @@ pub struct Cache {
     priv strikes: Map<GlyphKey,Strike> = Map.new()
     priv strike_bytes: u64 = 0
     /// Decoded pixels by index in `Images.items`.
-    priv decoded: Map<u32, raster.Bitmap>
+    pub decoded: Map<u32, raster.Bitmap>
     priv pending: Map<u32,Decoded> = Map.new()
     priv vectors: Map<u32, StyledVector> = Map.new()
     priv cached_scene: Option<Scene> = .None
@@ -433,8 +433,20 @@ priv fn paint_atomic(mut p: Painter, mut db: fonts.FontDb, v: View, b: u32) {
     p.depth -= 1
 }
 
+@inline
+priv fn phase_bit(phase: Phase) -> u8 {
+    match phase {
+        .Blocks => PHASE_BLOCKS
+        .Floats => PHASE_FLOATS
+        .Foreground => PHASE_FOREGROUND
+        .Outlines => PHASE_OUTLINES
+    }
+}
+
 /// One phase over the in-flow block-level descendants of `b` that belong to the same item.
 priv fn walk(mut p: Painter, mut db: fonts.FontDb, v: View, b: u32, phase: Phase) {
+    let bit = phase_bit(phase)
+    if (v.scene.flags[b] & (bit << 4)) == 0 { return }
     if p.depth >= MAX_DEPTH { return }
     p.depth += 1
     let mine = v.scene.layer[b]
@@ -449,11 +461,11 @@ priv fn walk(mut p: Painter, mut db: fonts.FontDb, v: View, b: u32, phase: Phase
                 if phase is .Foreground { paint_atomic(mut p, mut db, v, c) }
             } else if k is .Inline {
                 // Its text comes with the lines. Floats and blocks inside it don't.
-                if v.tree.boxes[c].first != NONE { walk(mut p, mut db, v, c, phase) }
+                if (v.scene.flags[c] & (bit << 4)) != 0 && v.tree.boxes[c].first != NONE { walk(mut p, mut db, v, c, phase) }
             } else if !(style(v, c).float is .None) && v.tree.boxes[c].node.is_some() {
                 if phase is .Floats { paint_atomic(mut p, mut db, v, c) }
             } else if !v.tree.boxes[c].inline_level {
-                walk_block(mut p, mut db, v, c, phase)
+                if (v.scene.flags[c] & bit) != 0 { walk_block(mut p, mut db, v, c, phase) }
             }
         }
         c = v.tree.boxes[c].next
@@ -463,19 +475,27 @@ priv fn walk(mut p: Painter, mut db: fonts.FontDb, v: View, b: u32, phase: Phase
 
 priv fn walk_block(mut p: Painter, mut db: fonts.FontDb, v: View, c: u32, phase: Phase) {
     if phase is .Blocks { paint_decor(mut p, mut db, v, c) }
-    let clip = clips(v, c)
-    if clip {
-        save(mut p)
-        clip_box(mut p, overflow_box(v, c))
+    let bit = phase_bit(phase)
+    let has_kids = (v.scene.flags[c] & (bit << 4)) != 0
+    let bx: view layout.LBox = v.tree.boxes[c]
+    let need_inside = has_kids
+        || (phase is .Foreground && (bx.kind is .Replaced | .Marker || bx.lines_from < bx.lines_to))
+        || (phase is .Blocks && bx.kind is .Table)
+    if need_inside {
+        let clip = clips(v, c)
+        if clip {
+            save(mut p)
+            clip_box(mut p, overflow_box(v, c))
+        }
+        if phase is .Foreground {
+            if bx.kind is .Replaced { paint_replaced(mut p, mut db, v, c) }
+            if bx.kind is .Marker { paint_marker(mut p, mut db, v, c) }
+            paint_lines(mut p, mut db, v, c)
+        }
+        if has_kids && bx.first != NONE { walk(mut p, mut db, v, c, phase) }
+        if phase is .Blocks && bx.kind is .Table { paint_collapsed(mut p, v, c) }
+        if clip { restore(mut p) }
     }
-    if phase is .Foreground {
-        if v.tree.boxes[c].kind is .Replaced { paint_replaced(mut p, mut db, v, c) }
-        if v.tree.boxes[c].kind is .Marker { paint_marker(mut p, mut db, v, c) }
-        paint_lines(mut p, mut db, v, c)
-    }
-    if v.tree.boxes[c].first != NONE { walk(mut p, mut db, v, c, phase) }
-    if phase is .Blocks && v.tree.boxes[c].kind is .Table { paint_collapsed(mut p, v, c) }
-    if clip { restore(mut p) }
     if phase is .Outlines { paint_outline(mut p, v, c) }
 }
 

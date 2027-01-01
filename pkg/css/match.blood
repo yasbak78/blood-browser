@@ -316,12 +316,19 @@ priv fn relative_ok(d: dom.Document, n: base.NodeId, sub: SelectorList, depth: u
     false
 }
 
+@inline
+priv fn is_input_tag(a: base.Atom) -> bool {
+    a == base.atom.INPUT || a == base.atom.TEXTAREA || a == base.atom.SELECT
+}
+
+@inline
+priv fn is_control_tag(a: base.Atom) -> bool {
+    is_input_tag(a) || a == base.atom.BUTTON || a == base.atom.FIELDSET || a == base.atom.OPTION || a == base.atom.OPTGROUP
+}
+
 priv fn test_ok(d: dom.Document, n: base.NodeId, t: TestSel, scope: base.NodeId, depth: u32, mut budget: Work) -> bool {
     let el = d.at(n)
     let k = t.k
-    let name = d.atoms.text(el.name)
-    let input = name == "input" || name == "textarea" || name == "select"
-    let control = input || name == "button" || name == "fieldset" || name == "option" || name == "optgroup"
     match k {
         kw.IS | kw.WHERE | kw.NOT | kw.MATCHES | kw.WEBKIT_ANY => any_sel(d, n, t.sub, scope, depth, mut budget) != (k == kw.NOT)
         kw.HAS => relative_ok(d, if scope.is_some() && scope == el.shadow { scope } else { n }, t.sub, depth, mut budget)
@@ -354,12 +361,12 @@ priv fn test_ok(d: dom.Document, n: base.NodeId, t: TestSel, scope: base.NodeId,
         }
         kw.HOST => el.shadow.is_some() && (scope == el.shadow || scope == n) &&
             (t.sub.items.is_empty() || any_sel(d,n,t.sub,d.root,depth,mut budget))
-        kw.PART => attribute(d, n, "part") is .Some(v) && word_in(v, t.arg)
+        kw.PART => d.attr(n, base.atom.PART) is .Some(v) && word_in(v, t.arg)
         kw.SLOTTED => el.parent.is_some() && d.at(el.parent).shadow.is_some() && any_sel(d, n, t.sub, scope, depth, mut budget)
-        kw.DEFINED => !name.contains("-") || el.flags & dom.F_CUSTOM_DEFINED != 0
+        kw.DEFINED => el.name.ix <= 200 || !d.atoms.text(el.name).contains("-") || el.flags & dom.F_CUSTOM_DEFINED != 0
         kw.LANG => lang_test(d,n,t)
         kw.DIR => (t.arg == "rtl" || t.arg == "ltr") && (t.arg == "rtl") == rtl_node(d,n)
-        kw.LINK | kw.ANY_LINK => (name == "a" || name == "area" || name == "link") && has(d, n, "href")
+        kw.LINK | kw.ANY_LINK => (el.name == base.atom.A || el.name == base.atom.AREA || el.name == base.atom.LINK) && d.has_attr(n, base.atom.HREF)
         kw.HOVER => el.flags & dom.F_HOVER != 0
         kw.ACTIVE => el.flags & dom.F_ACTIVE != 0
         kw.FOCUS => el.flags & dom.F_FOCUS != 0
@@ -367,19 +374,19 @@ priv fn test_ok(d: dom.Document, n: base.NodeId, t: TestSel, scope: base.NodeId,
         kw.FOCUS_WITHIN => {
             has_focus(d,n,0,mut budget.left)
         }
-        kw.REQUIRED | kw.OPTIONAL => input && has(d, n, "required") == (k == kw.REQUIRED)
-        kw.ENABLED | kw.DISABLED => control && disabled(d, n) == (k == kw.DISABLED)
-        kw.OPEN => has(d, n, "open")
+        kw.REQUIRED | kw.OPTIONAL => is_input_tag(el.name) && d.has_attr(n, base.atom.REQUIRED) == (k == kw.REQUIRED)
+        kw.ENABLED | kw.DISABLED => is_control_tag(el.name) && disabled(d, n) == (k == kw.DISABLED)
+        kw.OPEN => d.has_attr(n, base.atom.OPEN)
         kw.POPOVER_OPEN => el.flags & dom.F_POPOVER_OPEN != 0
         kw.MODAL => el.flags & dom.F_MODAL != 0
         kw.FULLSCREEN | kw.WEBKIT_FULL_SCREEN => el.flags & dom.F_FULLSCREEN != 0
         kw.DEFAULT => checked(d, n, true)
         // The DOM has both states at once, selectors only the one that shows.
         kw.CHECKED => checked(d, n, false) && !mixed(d, n)
-        kw.INDETERMINATE => name == "progress" && !has(d, n, "value") || mixed(d, n)
+        kw.INDETERMINATE => el.name == base.atom.PROGRESS && !d.has_attr(n, base.atom.VALUE) || mixed(d, n)
         kw.IN_RANGE => form_state(d, n, dom.FORM_IN_RANGE)
         kw.OUT_OF_RANGE => form_state(d, n, dom.FORM_OUT_OF_RANGE)
-        kw.READ_ONLY | kw.READ_WRITE => ((input && !has(d, n, "readonly") && !has(d, n, "disabled")) || has(d, n, "contenteditable")) == (k == kw.READ_WRITE)
+        kw.READ_ONLY | kw.READ_WRITE => ((is_input_tag(el.name) && !d.has_attr(n, base.atom.READONLY) && !d.has_attr(n, base.atom.DISABLED)) || d.has_attr(n, base.atom.CONTENTEDITABLE)) == (k == kw.READ_WRITE)
         kw.PLACEHOLDER_SHOWN => form_state(d, n, dom.FORM_PLACEHOLDER)
         kw.VALID => form_state(d, n, dom.FORM_VALID)
         kw.INVALID => form_state(d, n, dom.FORM_INVALID)
@@ -442,27 +449,38 @@ priv fn right_at(d: dom.Document, n: base.NodeId, s: Selector, ix: u64, scope: b
     // component. Case-sensitive foreign tag variants need a second check.
     let tag_hit = indexed && c.id == "" && c.classes.is_empty() && c.foreign_tag == ""
     if c.tag != "" && !tag_hit {
-        let name = d.atoms.text(el.name)
         if c.foreign_tag != "" && (!(el.ns is .Html) || d.content_type != "text/html") {
-            if name != c.foreign_tag { return false }
-        } else if name != c.tag { return false }
+            if d.atoms.text(el.name) != c.foreign_tag { return false }
+        } else if c.tag_atom != base.NO_ATOM {
+            if el.name != c.tag_atom { return false }
+        } else if d.atoms.text(el.name) != c.tag { return false }
     }
     if c.ns != "*" && !((c.ns == "svg" && el.ns is .Svg) || (c.ns == "html" && el.ns is .Html) || (c.ns == "" && el.ns is .None) || (c.ns == "math" && el.ns is .MathMl)) { return false }
-    if !indexed && c.id != "" && !selector_name(d, d.atoms.text(el.id), c.id) { return false }
+    if !indexed && c.id != "" && (el.id == base.NO_ATOM || !selector_name(d, d.atoms.text(el.id), c.id)) { return false }
     let first:u64 = if indexed && c.id == "" && !c.classes.is_empty() { 1 } else { 0 }
-    for i in first..c.classes.len() {
-        let cl = c.classes[i]
-        // Most ancestor probes see zero or one class. For these a direct
-        // comparison is cheaper than probing the document's atom map.
-        if el.classes.len() <= 4 || d.quirks is .Yes {
-            let found = false
-            for atom in el.classes {
-                if selector_name(d, d.atoms.text(atom), cl) { found = true; break }
+    if first < c.classes.len() {
+        if el.classes.is_empty() { return false }
+        let quirks = d.quirks is .Yes
+        for i in first..c.classes.len() {
+            let cl = c.classes[i]
+            // Most ancestor probes see zero or one class. For these a direct
+            // comparison is cheaper than probing the document's atom map.
+            if el.classes.len() <= 4 || quirks {
+                let found = false
+                if quirks {
+                    for atom in el.classes {
+                        if selector_name(d, d.atoms.text(atom), cl) { found = true; break }
+                    }
+                } else {
+                    for atom in el.classes {
+                        if d.atoms.text(atom) == cl { found = true; break }
+                    }
+                }
+                if !found { return false }
+            } else {
+                let .Some(atom) = d.atoms.find(cl) else { return false }
+                if !el.classes.contains(atom) { return false }
             }
-            if !found { return false }
-        } else {
-            let .Some(atom) = d.atoms.find(cl) else { return false }
-            if !el.classes.contains(atom) { return false }
         }
     }
     for a in c.attrs {
@@ -470,7 +488,8 @@ priv fn right_at(d: dom.Document, n: base.NodeId, s: Selector, ix: u64, scope: b
             if !attr_by_case(d, n, a) { return false }
             continue
         }
-        let .Some(v) = attribute(d, n, a.name) else { return false }
+        let attr_val = if a.atom != base.NO_ATOM { d.attr(n, a.atom) } else { attribute(d, n, a.name) }
+        let .Some(v) = attr_val else { return false }
         if !attr_value_ok(a, v, el.ns is .Html) { return false }
     }
     for t in c.tests {
@@ -539,6 +558,10 @@ priv struct Ending {
     ix:u64
     /// 0 anything, 1 this id, 2 this class, 3 an attribute of this name, 4 this tag name.
     kind:u8 = 0
+    /// True when `ends_in` proves the whole selector (1 compound, no extra predicates).
+    simple:bool = false
+    /// True when `ends_in` proves the indexed key that `right_at(..., indexed: true)` skips.
+    indexed:bool = false
     name:base.Atom = base.NO_ATOM
     /// The tag or attribute name as written, for elements of SVG and XML.
     other:base.Atom = base.NO_ATOM
@@ -549,20 +572,33 @@ priv fn ending(d:dom.Document, s:Selector, ix:u64, mut out:Vec<Ending>) -> bool 
     let c = s.parts[s.parts.len()-1]
     let e = Ending { ix }
     if !(d.quirks is .Yes) {
-        if c.id != "" { e.kind = 1; e.name = d.atoms.find(c.id) ?? return false }
-        else if !c.classes.is_empty() { e.kind = 2; e.name = d.atoms.find(c.classes[0]) ?? return false }
+        if c.id != "" {
+            e.kind = 1
+            e.name = d.atoms.find(c.id) ?? return false
+            e.indexed = true
+        } else if !c.classes.is_empty() {
+            e.kind = 2
+            e.name = d.atoms.find(c.classes[0]) ?? return false
+            e.indexed = true
+        }
     }
     if e.kind == 0 && !c.attrs.is_empty() {
         e.kind = 3
-        e.name = d.atoms.find(c.attrs[0].name) ?? base.NO_ATOM
+        e.name = if c.attrs[0].atom != base.NO_ATOM { c.attrs[0].atom } else { d.atoms.find(c.attrs[0].name) ?? base.NO_ATOM }
         e.other = if c.attrs[0].written == "" { e.name } else { d.atoms.find(c.attrs[0].written) ?? base.NO_ATOM }
         if e.name == base.NO_ATOM && e.other == base.NO_ATOM { return false }
     }
     if e.kind == 0 && c.tag != "" {
         e.kind = 4
-        e.name = d.atoms.find(c.tag) ?? base.NO_ATOM
+        e.name = if c.tag_atom != base.NO_ATOM { c.tag_atom } else { d.atoms.find(c.tag) ?? base.NO_ATOM }
         e.other = if c.foreign_tag == "" { e.name } else { d.atoms.find(c.foreign_tag) ?? base.NO_ATOM }
         if e.name == base.NO_ATOM && e.other == base.NO_ATOM { return false }
+        e.indexed = c.foreign_tag == ""
+    }
+    if s.parts.len() == 1 && c.ns == "*" && c.attrs.is_empty() && c.tests.is_empty() && c.foreign_tag == "" {
+        e.simple = (e.kind == 1 && c.classes.is_empty() && c.tag == "") ||
+            (e.kind == 2 && c.classes.len() == 1 && c.tag == "") ||
+            (e.kind == 4 && c.id == "" && c.classes.is_empty())
     }
     out.push(e)
     true
@@ -578,11 +614,46 @@ priv fn ends_in(el:dom.Node, e:Ending) -> bool {
     }
 }
 
+priv fn query_scope(doc: dom.Document, root: base.NodeId) -> base.NodeId {
+    if root != doc.root { return root }
+    let at = doc.at(root).first
+    while at.is_some() {
+        if doc.at(at).kind is .Element { return at }
+        at = doc.next_in(at, root)
+    }
+    root
+}
+
 pub fn query(doc: dom.Document, root: base.NodeId, list: SelectorList, first: bool) -> Vec<base.NodeId> {
     let out: Vec<base.NodeId> = []
     let ends: Vec<Ending> = []
     for k in 0..list.items.len() { let _ = ending(doc, list.items[k], k, mut ends) }
     if ends.is_empty() { return out }
+    // O(1) fast path for selectors anchored by a unique #id (or querySelector('#id') at tree root).
+    if ends.len() == 1 && ends[0].kind == 1 {
+        let e = ends[0]
+        let tree_root = doc.root_of(root)
+        if !doc.has_duplicate_id(e.name) {
+            let cand = doc.by_id(tree_root, e.name)
+            if cand.is_some() && cand != root && doc.at(cand).kind is .Element && doc.is_inclusive_ancestor(root, cand) {
+                if e.simple {
+                    out.push(cand)
+                } else {
+                    let s = list.items[e.ix]
+                    let scope = if s.anchored { query_scope(doc, root) } else { root }
+                    let budget = Work { left: EACH, tree: if doc.at(root).parent.is_none() { root } else { base.NO_NODE } }
+                    if right_at(doc, cand, s, s.parts.len() - 1, scope, 0, mut budget, 0, true) { out.push(cand) }
+                }
+            }
+            return out
+        }
+        // by_id includes a detached element root, but query searches only descendants.
+        if first && e.simple && root == tree_root && doc.at(root).id != e.name {
+            let cand = doc.by_id(root, e.name)
+            if cand.is_some() && cand != root && doc.at(cand).kind is .Element { out.push(cand) }
+            return out
+        }
+    }
     let i = doc.at(root).first
     let scope = root
     let left = ALL
@@ -593,10 +664,11 @@ pub fn query(doc: dom.Document, root: base.NodeId, list: SelectorList, first: bo
             if root == doc.root && scope == root { scope = i }
             for e in ends {
                 if !ends_in(el, e) { continue }
+                if e.simple { out.push(i); break }
                 let given = share(left)
                 budget.left = given
                 let s = list.items[e.ix]
-                let ok = right(doc, i, s, s.parts.len() - 1, scope, 0, mut budget)
+                let ok = right_at(doc, i, s, s.parts.len() - 1, scope, 0, mut budget, 0, e.indexed)
                 left = left.saturating_sub((given - budget.left).to_u64())
                 if ok { out.push(i); break }
             }
@@ -609,15 +681,14 @@ pub fn query(doc: dom.Document, root: base.NodeId, list: SelectorList, first: bo
 
 /// Effective disabled state, including disabled fieldsets and their first legend.
 pub fn disabled(d: dom.Document, n: base.NodeId) -> bool {
-    if has(d, n, "disabled") { return true }
+    if d.has_attr(n, base.atom.DISABLED) { return true }
     let i = d.at(n).parent
     while i.is_some() {
         let el = d.at(i)
-        let tag = d.atoms.text(el.name)
-        if tag == "optgroup" && has(d, i, "disabled") { return true }
-        if tag == "fieldset" && has(d, i, "disabled") {
+        if el.name == base.atom.OPTGROUP && d.has_attr(i, base.atom.DISABLED) { return true }
+        if el.name == base.atom.FIELDSET && d.has_attr(i, base.atom.DISABLED) {
             let j = el.first
-            while j.is_some() && d.atoms.text(d.at(j).name) != "legend" { j = d.at(j).next }
+            while j.is_some() && d.at(j).name != base.atom.LEGEND { j = d.at(j).next }
             if j.is_none() || !d.is_inclusive_ancestor(j, n) { return true }
         }
         i = el.parent
@@ -630,15 +701,15 @@ priv fn form_state(d: dom.Document, n: base.NodeId, bit: u8) -> bool {
 }
 priv fn checked(d: dom.Document, n: base.NodeId, original: bool) -> bool {
     let el = d.at(n)
-    let input = d.atoms.text(el.name) == "input"
+    let input = el.name == base.atom.INPUT
     // A type change can leave checkedness set on a non-checkable input.
     if input {
-        let .Some(t) = attribute(d, n, "type") else { return false }
+        let .Some(t) = d.attr(n, base.atom.TYPE) else { return false }
         if !std.text.eq_ignore_ascii_case(t, "checkbox") && !std.text.eq_ignore_ascii_case(t, "radio") { return false }
     }
     if !original && (el.name == base.atom.OPTION || el.flags & dom.F_CHECKED_DIRTY != 0) { return el.flags & dom.F_CHECKED != 0 }
-    if d.atoms.text(el.name) == "option" { return has(d, n, "selected") }
-    input && has(d, n, "checked")
+    if el.name == base.atom.OPTION { return d.has_attr(n, base.atom.SELECTED) }
+    input && d.has_attr(n, base.atom.CHECKED)
 }
 /// A checkbox that shows neither on nor off.
 priv fn mixed(d: dom.Document, n: base.NodeId) -> bool {

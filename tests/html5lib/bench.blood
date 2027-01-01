@@ -1,4 +1,4 @@
-namespace html
+namespace html5
 
 /// Warm up once. Include sniffing, decoding, DOM allocation and teardown; exclude disk I/O.
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {

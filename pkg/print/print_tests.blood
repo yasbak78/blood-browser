@@ -65,7 +65,7 @@ test "conic and variable alpha gradients use the sampled primitive path" {
 }
 
 test "a further page does not prepare the whole document for painting again" {
-    let d = html.parse(std.bytes.of_str("<body>${"<div style='height:20px'></div>".repeat(2000)}"),html.Options {})
+    let d = html5.parse(std.bytes.of_str("<body>${"<div style='height:20px'></div>".repeat(2000)}"),html5.Options {})
     let paper = Paper {}
     let db = fonts.FontDb.new()
     let e = css.Engine.new(css.Media { print:true })

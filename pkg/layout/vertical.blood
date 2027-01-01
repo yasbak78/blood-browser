@@ -98,7 +98,7 @@ pub fn Ctx.down(mut c:Ctx,x:u32) -> (f32,f32) {
 /// How far the lines or blocks of `b` reach across the page when they are `h` long.
 pub fn Ctx.reach(mut c:Ctx,b:u32,h:f32) -> f32 {
     let key = (b,std.f32.to_bits(h))
-    if c.reaches.get_view(key) is .Some(v) { return v.to_owned() }
+    if c.reaches.get_view(key) is .Some(v) { return v }
     if c.resuming { c.unsure = true }
     c.reaches.insert(key,0.0)
     let out = if c.has(b,W_INLINE) { c.turned_lines(b,h) } else { c.turned_blocks(b,std.f32.NAN,h) }

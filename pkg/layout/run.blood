@@ -120,16 +120,18 @@ priv fn solve_tree(doc: dom.Document, parent: base.NodeId, styles: css.Styles, m
 /// the entire arena. The normal emitter overwrites the same fragment indices
 /// and widths if we discover a split, reorder, elision or discarded run.
 priv fn whole_runs(mut c:Ctx) -> bool {
-    if c.runs.len() != c.t.frags.len() || c.runs.len() < 64 { return false }
+    if c.runs.len() > c.t.frags.len() || c.runs.len() < 64 { return false }
     let next:u32 = 0
     for b in 0..c.t.boxes.len() {
-        let box = c.t.boxes[b]
+        let box: view LBox = c.t.boxes[b]
         if box.lines_from == box.lines_to { continue }
         if c.st(b.to_u32()).ellipsis || c.w[b].clamp_at > 0 { return false }
         for j in box.lines_from..box.lines_to {
-            for i in c.t.lines[j].from..c.t.lines[j].to {
+            let line = c.t.lines[j]
+            for i in line.from..line.to {
                 let k = c.cuts[i]
-                if k.run != next || k.run == NONE || k.g0 != 0 || k.space != 0.0 || k.hyphen ||
+                if k.run == NONE { continue }
+                if k.run != next || k.g0 != 0 || k.space != 0.0 || k.hyphen ||
                     k.g1 != c.runs[next].glyphs.len() { return false }
                 c.runs[next].width = c.t.frags[i].w
                 c.t.frags[i].run = next
@@ -145,6 +147,7 @@ priv fn whole_runs(mut c:Ctx) -> bool {
 /// Retain only the portions used by the final line boxes. Glyph ranges in Cut are in
 /// logical order, but the font and paint interfaces both use visual order.
 priv fn emit_runs(mut c: Ctx, mut db: fonts.FontDb, retain:bool, mut loans:Vec<(u32,u32)>) {
+    if c.runs.is_empty() && c.t.lines.is_empty() { return }
     if c.start == 0 && !retain && whole_runs(mut c) { return }
     // Only the final cuts are needed now. Text split across many lines
     // otherwise keeps two sets of shaped glyphs alive through the last
@@ -164,8 +167,10 @@ priv fn emit_runs(mut c: Ctx, mut db: fonts.FontDb, retain:bool, mut loans:Vec<(
         // repeated constraint solve. Cuts need not follow logical order.
         for index in c.start.to_u64()..c.t.boxes.len() {
             let box: view LBox = c.t.boxes[index]
+            if box.lines_from == box.lines_to { continue }
             for j in box.lines_from..box.lines_to {
-                for i in c.t.lines[j].from..c.t.lines[j].to {
+                let line = c.t.lines[j]
+                for i in line.from..line.to {
                     let run = c.cuts[i].run
                     if run != NONE { uses[run] += 1; count += 1 }
                 }
@@ -173,43 +178,68 @@ priv fn emit_runs(mut c: Ctx, mut db: fonts.FontDb, retain:bool, mut loans:Vec<(
         }
         c.t.runs.reserve(count)
     } else { c.t.runs.reserve(std.num.min(c.t.frags.len(),c.runs.len()).saturating_sub(c.t.runs.len())) }
-    for b in c.start..c.t.boxes.len().to_u32() { emit_box(mut c,mut db,b,retain,mut uses,mut loans) }
+    for b in c.start..c.t.boxes.len().to_u32() {
+        if c.t.boxes[b].lines_from != c.t.boxes[b].lines_to {
+            emit_box(mut c,mut db,b,retain,mut uses,mut loans)
+        }
+    }
 }
 
 priv fn emit_box(mut c:Ctx,mut db:fonts.FontDb,b:u32,retain:bool,mut uses:Vec<u32>,mut loans:Vec<(u32,u32)>) {
+    let check_elide = c.st(b).ellipsis || c.w[b].clamp_at > 0
     for j in c.t.boxes[b].lines_from..c.t.boxes[b].lines_to {
-        for i in c.t.lines[j].from..c.t.lines[j].to {
+        let line = c.t.lines[j]
+        for i in line.from..line.to {
             let k = c.cuts[i]
             if k.run == NONE { continue }
             let f = c.t.frags[i]
-            let r = c.runs[k.run]
-            let n = r.glyphs.len().to_u32()
-            let start = if r.rtl { n - k.g1 } else { k.g0 }
-            let end = if r.rtl { n - k.g0 } else { k.g1 }
-            let out = fonts.Run { face:r.face, size:r.size, rtl:r.rtl, synth_bold:r.synth_bold, synth_italic:r.synth_italic, glyphs:[] }
+            let n = c.runs[k.run].glyphs.len().to_u32()
+            let rtl = c.runs[k.run].rtl
+            let start = if rtl { n - k.g1 } else { k.g0 }
+            let end = if rtl { n - k.g0 } else { k.g1 }
+            let out = fonts.Run { face:c.runs[k.run].face, size:c.runs[k.run].size, rtl, synth_bold:c.runs[k.run].synth_bold, synth_italic:c.runs[k.run].synth_italic, glyphs:[] }
+            let last_use = !uses.is_empty() && uses[k.run] == 1
             if start == 0 && end == n && k.space == 0.0 && !k.hyphen {
-                if retain && (c.st(b).ellipsis || c.w[b].clamp_at > 0) {
+                if retain && check_elide {
                     // Elision modifies output glyphs, not the next pass's input.
-                    out.glyphs = r.glyphs.clone()
+                    out.glyphs = c.runs[k.run].glyphs.clone()
                 } else {
                     if retain { loans.push((k.run,c.t.runs.len().to_u32())) }
                     out.glyphs = std.mem.take(mut c.runs[k.run].glyphs)
                 }
             } else {
-                let offset = if start < end { r.glyphs[if r.rtl { end - 1 } else { start }].cluster } else { 0 }
+                let offset = if start < end { c.runs[k.run].glyphs[if rtl { end - 1 } else { start }].cluster } else { 0 }
                 if start < end {
-                    out.glyphs = r.glyphs.view_of()[start..end].to_vec()
-                    if offset != 0 || k.space != 0.0 {
-                        let part:[fonts.Glyph] = r.glyphs.view_of()[start..end]
-                        let origin = f.text_from.to_u64() - std.num.min(f.text_from,offset).to_u64()
-                        for j in 0..out.glyphs.len() {
-                            out.glyphs[j].cluster = out.glyphs[j].cluster.wrapping_sub(offset)
-                            if k.space != 0.0 && justify_gap(c.t.text.view_of(),part,j,origin,r.rtl) { out.glyphs[j].advance += k.space }
+                    let count = end - start
+                    if last_use && k.space == 0.0 && !k.hyphen && count.to_u64() * 2 >= c.runs[k.run].glyphs.cap() {
+                        let moved = std.mem.take(mut c.runs[k.run].glyphs)
+                        if start > 0 {
+                            for idx in 0..count {
+                                let g = moved[(start + idx).to_u64()]
+                                g.cluster = g.cluster.wrapping_sub(offset)
+                                moved[idx.to_u64()] = g
+                            }
+                        } else if offset != 0 {
+                            for idx in 0..count { moved[idx.to_u64()].cluster = moved[idx.to_u64()].cluster.wrapping_sub(offset) }
+                        }
+                        moved.truncate(count.to_u64())
+                        out.glyphs = move moved
+                    } else {
+                        out.glyphs = c.runs[k.run].glyphs.view_of()[start..end].to_vec()
+                        if k.space != 0.0 {
+                            let part:[fonts.Glyph] = c.runs[k.run].glyphs.view_of()[start..end]
+                            let origin = f.text_from.to_u64() - std.num.min(f.text_from,offset).to_u64()
+                            for jj in 0..out.glyphs.len() {
+                                out.glyphs[jj].cluster = out.glyphs[jj].cluster.wrapping_sub(offset)
+                                if justify_gap(c.t.text.view_of(),part,jj,origin,rtl) { out.glyphs[jj].advance += k.space }
+                            }
+                        } else if offset != 0 {
+                            for g in mut out.glyphs { g.cluster = g.cluster.wrapping_sub(offset) }
                         }
                     }
                 }
                 if k.hyphen {
-                    let h = db.shape("-",r.face,fonts.ShapeOptions { size:r.size })
+                    let h = db.shape("-",out.face,fonts.ShapeOptions { size:out.size })
                     out.glyphs.append_move(move h.glyphs)
                 }
             }
@@ -221,7 +251,7 @@ priv fn emit_box(mut c:Ctx,mut db:fonts.FontDb,b:u32,retain:bool,mut uses:Vec<u3
             c.t.frags[i].run = c.t.runs.len().to_u32()
             c.t.runs.push(move out)
         }
-        if c.st(b).ellipsis || c.w[b].clamp_at > 0 {
+        if check_elide {
             elide(mut c,mut db,b,j)
         }
     }
@@ -447,16 +477,29 @@ priv fn overflow(mut c: Ctx, styles: css.Styles) {
     for b in 0..n {
         let p = c.t.boxes[b].origin
         if p != NONE { count[p] += 1 }
+        let sl = c.tx(b).rtl && c.tx(b).mode is .HorizontalTb
+        if c.t.boxes[b].kind is .Text {
+            let sw = fmax(0.0, c.t.boxes[b].w)
+            let sh = fmax(0.0, c.t.boxes[b].h)
+            c.t.boxes[b].scrolls_left = sl
+            c.t.boxes[b].scroll_w = sw
+            c.t.boxes[b].scroll_h = sh
+            continue
+        }
         let bd = c.t.boxes[b].scroll_edges()
-        c.t.boxes[b].scrolls_left = c.tx(b).rtl && c.tx(b).mode is .HorizontalTb
-        c.t.boxes[b].scroll_w = fmax(0.0,c.t.boxes[b].w - bd.l - bd.r)
-        c.t.boxes[b].scroll_h = fmax(0.0,c.t.boxes[b].h - bd.t - bd.b)
-        if !(c.t.boxes[b].kind is .Text | .Inline) { c.t.boxes[b].scroll_back = runs_back(c,b) }
-        if b != 0 && !c.has(b,W_VIEWPORT_OVERFLOW) &&
-            (!(c.st(b).overflow_x is .Visible | .Clip) || !(c.st(b).overflow_y is .Visible | .Clip)) {
-            let begins = padded_extent(mut c,b)
-            left[b] = begins.x
-            top[b] = begins.y
+        let sw = fmax(0.0, c.t.boxes[b].w - bd.l - bd.r)
+        let sh = fmax(0.0, c.t.boxes[b].h - bd.t - bd.b)
+        let is_inline = c.t.boxes[b].kind is .Inline
+        c.t.boxes[b].scrolls_left = sl
+        c.t.boxes[b].scroll_w = sw
+        c.t.boxes[b].scroll_h = sh
+        if !is_inline { c.t.boxes[b].scroll_back = runs_back(c,b) }
+        if b != 0 && !c.has(b,W_VIEWPORT_OVERFLOW) {
+            if !(c.st(b).overflow_x is .Visible | .Clip) || !(c.st(b).overflow_y is .Visible | .Clip) {
+                let begins = padded_extent(mut c,b)
+                left[b] = begins.x
+                top[b] = begins.y
+            }
         }
     }
     let root = c.t.boxes[0].first
@@ -467,8 +510,23 @@ priv fn overflow(mut c: Ctx, styles: css.Styles) {
         while b != 0 && b != NONE {
             let p = c.t.boxes[b].origin
             if p == NONE { break }
-            settle_overflow(mut c,b,left[b],top[b])
             let x = c.t.boxes[b]
+            if x.kind is .Text {
+                if x.w > 0.0 && !c.has(b, W_GONE) {
+                    let bd = c.t.boxes[p].scroll_edges()
+                    let back = c.t.boxes[p].scroll_back
+                    if back & 1 == 0 { c.t.boxes[p].scroll_w = fmax(c.t.boxes[p].scroll_w, x.x + x.w - bd.l) }
+                    if back & 2 == 0 { c.t.boxes[p].scroll_h = fmax(c.t.boxes[p].scroll_h, x.y + x.h - bd.t) }
+                    left[p] = fmax(left[p], bd.l - x.x)
+                    top[p] = fmax(top[p], bd.t - x.y)
+                }
+                count[p] -= 1
+                if count[p] != 0 { break }
+                b = p
+                count[p] = NONE
+                continue
+            }
+            settle_overflow(mut c,b,left[b],top[b])
             let w = x.w
             let h = x.h
             let l: f32 = 0.0
@@ -481,9 +539,7 @@ priv fn overflow(mut c: Ctx, styles: css.Styles) {
                 if x.scroll_back & 2 == 0 { h = fmax(h,x.scroll_h + x.border.t) }
                 t = fmax(0.0,top[b] - x.border.t)
             }
-            // Spaces that collapse away at the end of a line have no box to scroll to.
-            let nothing = x.kind is .Text && x.w <= 0.0
-            if !nothing && !c.has(b,W_GONE) && !(p == 0 && c.st(b).position is .Fixed) {
+            if !c.has(b,W_GONE) && !(p == 0 && c.st(b).position is .Fixed) {
                 let bd = c.t.boxes[p].scroll_edges()
                 let back = c.t.boxes[p].scroll_back
                 let right = x.x + w

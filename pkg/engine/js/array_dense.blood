@@ -23,8 +23,20 @@ priv fn open_gap(mut rt: Runtime, o: Value, n: u64, lo: u64, remove: u64, add: u
     if list == 0 || len > 0x3FFF_FFFF { return false }
     let cap = rt.list_cap(list).to_u64()
     if len > cap {
-        list = rt.grow_list(list, std.num.max(len, cap * 2).to_u32())
-        set_elems(mut rt, o.ix(), list)
+        let new_cap = std.num.max(len, cap * 2).to_u32() | 1
+        let at = rt.alloc(new_cap + 1)
+        rt.heap[at] = new_cap.to_u64() | (KIND_LIST.to_u64() << 32)
+        let old_first = list.to_u64() + 1
+        let new_first = at.to_u64() + 1
+        if lo > 0 { rt.heap.copy_within(new_first, old_first, lo) }
+        let tail = n - lo - remove
+        if tail > 0 { rt.heap.copy_within(new_first + lo + add, old_first + lo + remove, tail) }
+        for i in 0..add { rt.heap[new_first + lo + i] = EMPTY.bits }
+        for i in len..new_cap.to_u64() { rt.heap[new_first + i] = EMPTY.bits }
+        rt.retire(list, list + cap.to_u32() + 1)
+        set_elems(mut rt, o.ix(), at)
+        rt.set_array_len(o.ix(), len.to_u32())
+        return true
     }
     let first = list.to_u64() + 1
     if remove != add { rt.heap.copy_within(first + lo + add, first + lo + remove, n - lo - remove) }
@@ -51,19 +63,55 @@ priv fn element(mut rt: Runtime, o: Value, i: u64) -> Value fails { Throw } {
 priv fn find_dense(mut rt: Runtime, o: Value, n: u64, id: u32, x: Value, lo: u64, hi: u64) -> Value {
     let list = free_list(rt, o, n)
     if list == 0 || hi > n { return EMPTY }
-    let text = x.is_string()
-    let number = x.is_number()
+    if x.is_number() {
+        let xn = x.as_num()
+        let is_nan = xn != xn
+        if is_nan && id != 12 { return Value.int(-1) }
+        let elems = rt.heap[list.to_u64() + 1..list.to_u64() + 1 + hi]
+        for j in lo..hi {
+            let i = if id == 13 { lo + (hi - 1 - j) } else { j }
+            let v = Value { bits: elems[i] }
+            let hit = if v.bits == x.bits { true }
+                else if is_nan { v.is_double() && v.as_num() != v.as_num() }
+                else { v.is_number() && v.as_num() == xn }
+            if hit { return if id == 12 { TRUE } else { Value.uint(i) } }
+        }
+        return if id == 12 { FALSE } else { Value.int(-1) }
+    }
+    if x.is_string() {
+        let xlen = rt.str_len(x)
+        let xatom = rt.heap[x.ix()] & HF_ATOM != 0
+        for j in lo..hi {
+            let i = if id == 13 { lo + (hi - 1 - j) } else { j }
+            let v = rt.list_get(list, i.to_u32())
+            if v.bits == x.bits { return if id == 12 { TRUE } else { Value.uint(i) } }
+            if v.is_string() {
+                let hv = rt.heap[v.ix()]
+                if hv.to_u32() == xlen && !(xatom && hv & HF_ATOM != 0) && rt.str_eq(v, x) {
+                    return if id == 12 { TRUE } else { Value.uint(i) }
+                }
+            }
+        }
+        return if id == 12 { FALSE } else { Value.int(-1) }
+    }
+    if x.is_bigint() {
+        for j in lo..hi {
+            let i = if id == 13 { lo + (hi - 1 - j) } else { j }
+            let v = rt.list_get(list, i.to_u32())
+            if v.bits == x.bits || (v.is_bigint() && rt.strict_eq(v, x)) {
+                return if id == 12 { TRUE } else { Value.uint(i) }
+            }
+        }
+        return if id == 12 { FALSE } else { Value.int(-1) }
+    }
+    let elems = rt.heap[list.to_u64() + 1..list.to_u64() + 1 + hi]
+    let undef_inc = id == 12 && x.is_undefined()
     for j in lo..hi {
         let i = if id == 13 { lo + (hi - 1 - j) } else { j }
-        let v = rt.list_get(list, i.to_u32())
-        // The same bits are the same value, except that NaN isn't equal to itself for the two older ones.
-        let hit = if v.bits == x.bits { !number || id == 12 || x.as_num() == x.as_num() }
-            else if number { v.is_number() && v.as_num() == x.as_num() }
-            else if text { v.is_string() && rt.str_eq(v, x) }
-            else if x.is_undefined() { id == 12 && v.is_empty() }
-            else if x.is_bigint() { rt.strict_eq(v, x) }
-            else { false }
-        if hit { return if id == 12 { TRUE } else { Value.uint(i) } }
+        let v = Value { bits: elems[i] }
+        if v.bits == x.bits || (undef_inc && v.is_empty()) {
+            return if id == 12 { TRUE } else { Value.uint(i) }
+        }
     }
     if id == 12 { FALSE } else { Value.int(-1) }
 }

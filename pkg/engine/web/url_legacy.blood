@@ -21,12 +21,12 @@ priv const GB_COMPAT: [[u32; 2]; 18] = [
 
 priv fn legacy_index(mut h: Host, label: str) -> u32 {
     if label is "UTF-8" | "utf-8" | "" { return NO_SLOT }
-    let name = html.encoding_name(label) ?? "UTF-8"
+    let name = html5.encoding_name(label) ?? "UTF-8"
     if name is "UTF-8" | "UTF-16LE" | "UTF-16BE" | "replacement" { return NO_SLOT }
     for i in 0..h.network.encodings.len() {
         if h.network.encodings[i].name == name { return i.to_u32() }
     }
-    let (table,extra) = html.output_tables(name)
+    let (table,extra) = html5.output_tables(name)
     let e = LegacyIndex { name:name.clone(), bmp:Vec.filled(65536,0), katakana:move extra }
     for i in 0..table.len() {
         let c = table[i]
@@ -120,7 +120,7 @@ priv fn legacy_encode(e: LegacyIndex, text: str, form: bool) -> str {
             else if e.bmp[c] != 0 { e.bmp[c].to_u32()-1 } else { NO_SLOT }
         if p == NO_SLOT {
             if e.name == "gb18030" && c != 0xe5e5 {
-                let ptr = html.gb18030_pointer(c)
+                let ptr = html5.gb18030_pointer(c)
                 legacy_byte(mut out,(ptr/12600+129).to_u8(),form)
                 legacy_byte(mut out,(ptr/1260%10+48).to_u8(),form)
                 legacy_byte(mut out,(ptr/10%126+129).to_u8(),form)
@@ -175,7 +175,7 @@ priv fn legacy_href(mut rt: js.Runtime, node: base.NodeId) -> str {
 priv fn form_encoding(mut h: Host, form: base.NodeId) -> u32 {
     let labels = base.own(ha(h.doc,form,"accept-charset"))
     for s in labels.split(" ") {
-        if !s.is_empty() && html.encoding_name(s).is_some() { return legacy_index(mut h,s) }
+        if !s.is_empty() && html5.encoding_name(s).is_some() { return legacy_index(mut h,s) }
     }
     let label = Document_character_set(h.doc,doc_of(h.doc,form))
     legacy_index(mut h,label)

@@ -144,6 +144,7 @@ priv fn frame(c: Conn, b: [u8]) -> u64 fails { Error } {
 
 /// Cut the bytes into records. Whole records are read where they lie; only a part is kept.
 priv fn feed(mut c: Conn, mut cl: Client, bytes: [u8], mut plain: std.bytes.Bytes, mut wire: std.bytes.Bytes) fails { Error } {
+    if c.read.on && bytes.len > 0 { plain.reserve(bytes.len) }
     let at: u64 = 0
     while c.inbox.len() > 0 {
         let have = c.inbox.len()

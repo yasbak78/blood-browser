@@ -283,7 +283,7 @@ priv fn tool_states(rt:js.Runtime,labels:AxLabels,n:base.NodeId,role:str,off:boo
     }
     if ax_required(rt.host,n,role) == .Some(true) { out.push(" required") }
     let field = if tag is "input" | "textarea" | "select" | "button" { ax_field(rt,n) } else { AxControl {} }
-    if ax_invalid(rt.host,n,field.bad,field.value) { out.push(" invalid") }
+    if ax_invalid(rt.host,labels,n,field.bad,field.value) { out.push(" invalid") }
     if role == "heading" { out.push(" level=${ax_level(rt.host,n)}") }
     out
 }

@@ -16,7 +16,7 @@ groups = [
     (('layout_layout.', 'engine_web.Host.ensure_layout'), 'layout'),
     ('engine_web.Host.close', 'close'),
     ('fonts_fonts.', 'fonts'), ('dom_dom.', 'dom'),
-    ('engine_web.', 'web'), ('html_html.', 'html'),
+    ('engine_web.', 'web'), ('html5_html5.', 'html'),
     (('paint_paint.', 'raster_raster.'), 'paint'),
     (('image_image.', 'avif_avif.'), 'image'),
     (('netio_net.', 'net_net.'), 'network'), ('app_app.', 'app')

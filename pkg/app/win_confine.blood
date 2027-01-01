@@ -1,0 +1,140 @@
+/// What a confined page process on Windows is lent. It can't open the system's certificate
+/// store, so the supervisor reads it and gives every page a read-only copy.
+namespace app
+
+/// Strings for the process starter, each with a NUL after it.
+priv fn nul_ended(list: Vec<str>) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    for s in list { b.push_str(s); b.push_byte(0) }
+    b
+}
+
+/// Reads the system's certificates for the pages to come, again after ten minutes.
+pub fn lend_roots() needs { Sys, std.sys.TlsRoots } {
+    if Sys.win_roots_due() == 0 { return }
+    let found = try std.sys.TlsRoots.system_roots()
+    if move found is .Ok(roots) { let _ = Sys.win_roots_set(pack_roots(roots).view_of()) }
+}
+
+priv fn pack_list(mut b: std.bytes.Bytes, certs: Vec<Vec<u8>>) {
+    b.push_u32_le(certs.len().to_u32())
+    for c in certs { b.push_u32_le(c.len().to_u32()); b.push_bytes(c) }
+}
+
+pub fn pack_roots(roots: std.sys.RootSource) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    match roots {
+        .Pem { bytes } => { b.push_byte(0); b.push_bytes(bytes.view_of()) }
+        .Der { certs, ca_only, denied } => {
+            b.push_byte(if ca_only { 2 } else { 1 })
+            pack_list(mut b, certs)
+            pack_list(mut b, denied)
+        }
+    }
+    b
+}
+
+/// Takes one list from `data` at `at`. Nothing if a length runs past the end.
+priv fn unpack_list(data: [u8], mut at: u64) -> Option<Vec<Vec<u8>>> {
+    if at + 4 > data.len() { return .None }
+    let count = std.bytes.load_u32_le(data, at).to_u64()
+    at += 4
+    let out: Vec<Vec<u8>> = []
+    for _i in 0..count {
+        if at + 4 > data.len() { return .None }
+        let n = std.bytes.load_u32_le(data, at).to_u64()
+        at += 4
+        if n > data.len() - at { return .None }
+        out.push(data[at..at + n].to_vec())
+        at += n
+    }
+    .Some(out)
+}
+
+pub fn unpack_roots(data: [u8]) -> Option<std.sys.RootSource> {
+    if data.is_empty() || data[0] > 2 { return .None }
+    if data[0] == 0 {
+        let b = std.bytes.Bytes.new()
+        b.push_bytes(data[1..])
+        return .Some(std.sys.RootSource.Pem { bytes: move b })
+    }
+    let at: u64 = 1
+    let certs = unpack_list(data, mut at) ?? return .None
+    let denied = unpack_list(data, mut at) ?? return .None
+    .Some(std.sys.RootSource.Der { certs, ca_only: data[0] == 2, denied })
+}
+
+/// The lent certificates, or the system's own where none were lent.
+pub layer PageRoots: std.sys.TlsRoots needs { Sys, std.sys.TlsRoots } {
+    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } {
+        let probe: [u8; 1] = [0; 1]
+        let size = Sys.win_roots_get(mut probe)
+        if size > 1 {
+            let data = std.bytes.Bytes.zeroed(size.to_u64())
+            if Sys.win_roots_get(mut data.slice_mut(0, size.to_u64())) == size {
+                if unpack_roots(data.view_of()) is .Some(roots) { return roots }
+            }
+        }
+        std.sys.TlsRoots.system_roots()?
+    }
+}
+
+test "lent certificates come back unchanged" {
+    let der = std.sys.RootSource.Der { certs: [[1u8, 2, 3], []], ca_only: true, denied: [[9u8]] }
+    let data = pack_roots(der)
+    assert unpack_roots(data.view_of()) == .Some(der)
+    assert unpack_roots(data.view_range(0, data.len() - 1)) is .None
+    let pem = std.sys.RootSource.Pem { bytes: std.bytes.Bytes.zeroed(5) }
+    assert unpack_roots(pack_roots(pem).view_of()) == .Some(pem)
+    let bad: [u8] = [1, 255, 255, 255, 255]
+    assert unpack_roots(bad) is .None
+}
+
+/// In a page process's environment: how much it is confined.
+pub const CONFINE_ENV: str = "BLOOD_PAGE_CONFINE"
+
+priv struct FileGrant { path: str, tree: bool }
+
+/// The local path of a `file:` address, or "".
+priv fn local_path(url: str) -> str {
+    if !lower_ascii(url[..std.num.min(url.len(), 8)]).starts_with("file:///") { return "" }
+    let end = url.len()
+    for stop in ["#", "?"] { end = std.num.min(end, url.find(stop) ?? end) }
+    let out = ""
+    std.url.decode_component(url[8..end], mut out) catch { std.Malformed { .. } => return "" }
+    out
+}
+
+/// A client opens a local document: it may read the files around it.
+priv fn note_address(mut f: Front, t: u64, url: str) needs { Sys } {
+    let path = local_path(url)
+    if path != "" { grant(mut f, t, FileGrant { path, tree: true }) }
+}
+
+/// Keeps what a client's command names, before the page gets the command.
+priv fn note_files(mut f: Front, t: u64, method: str, body: [u8]) needs { Sys } {
+    let v = std.json.decode_value_bytes(body, 512) catch { std.json.Bad { .. } => return }
+    let params = j_at(v, "params")
+    if method == "Page.navigate" { note_address(mut f, t, j_str(params, "url")); return }
+    let l = j_at(params, "files")
+    for i in 0..l.len() { if l.at_view(i) is .Some(x) { grant(mut f, t, FileGrant { path: base.own(x.as_str() ?? ""), tree: false }) } }
+}
+
+priv fn grant(mut f: Front, at: u64, move g: FileGrant) needs { Sys } {
+    if !(std.os.target() is .Windows) { return }
+    let t = host_of(f, at)
+    if f.targets[t].grants.any({ x => x.path == g.path && x.tree == g.tree }) { return }
+    if f.targets[t].pid > 0 { let _ = Sys.win_grant_file(f.targets[t].pid, g.path, if g.tree { 1 } else { 0 }) }
+    f.targets[t].grants.push(move g)
+}
+
+/// Tells a page's new process what its client named before.
+priv fn lend_files(f: Front, t: u64) needs { Sys } {
+    if !(std.os.target() is .Windows) { return }
+    for g in f.targets[t].grants { let _ = Sys.win_grant_file(f.targets[t].pid, g.path, if g.tree { 1 } else { 0 }) }
+}
+
+test "a file address gives its local path" {
+    assert local_path("file:///C:/a%20b/x.html?q#f") == "C:/a b/x.html"
+    assert local_path("https://example.org/") == "" && local_path("file://host/x") == "" && local_path("") == ""
+}

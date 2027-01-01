@@ -2,7 +2,7 @@
 /// little endian u32 length, source bytes. Never execute the input.
 namespace parsecheck
 
-pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
+pub fn main() needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let args = std.os.args()
     assert std.mem.size_of<js.ast.Node>() <= 24
     let b = std.sys.Fs.read(args[1])?
@@ -35,7 +35,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
     }
 }
 
-priv fn dump(a: js.ast.Program) needs { std.sys.Host } fails { std.sys.IoError } {
+priv fn dump(a: js.ast.Program) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let out = std.bytes.Bytes.new()
     out.push_str("body ${a.body}\n")
     for i in 0..a.nodes.len() {

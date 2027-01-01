@@ -2,6 +2,7 @@
 Package {
     name: "print"
     caps: []
+    test_deps: [Dep { name: "html5" }]
     deps: [
         Dep { name: "base" }, Dep { name: "dom" }, Dep { name: "css" }, Dep { name: "fonts" }
         Dep { name: "layout" }, Dep { name: "paint" }, Dep { name: "raster" }

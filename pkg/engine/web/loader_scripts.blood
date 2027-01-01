@@ -188,10 +188,10 @@ priv fn script_response(mut h: Host, ix: u32, status: u16, kind: str, bytes: [u8
     if charset.is_empty() {
         // The server didn't say: the element may, for scripts in UTF-8 on a page that isn't.
         let node = h.view.scripts.items[ix].node
-        let said = if node.is_some() { html.encoding_name(attr_or_empty(h.doc, node, base.atom.CHARSET).trim()) ?? "" } else { "" }
+        let said = if node.is_some() { html5.encoding_name(attr_or_empty(h.doc, node, base.atom.CHARSET).trim()) ?? "" } else { "" }
         charset = if said.is_empty() { h.doc.encoding.clone() } else { move said }
     }
-    h.view.scripts.items[ix].src = html.decode(bytes, charset)
+    h.view.scripts.items[ix].src = html5.decode(bytes, charset)
     h.view.scripts.items[ix].state = .Done
     if module && !json { module_imports(mut h, ix) }
 }

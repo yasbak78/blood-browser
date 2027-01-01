@@ -119,7 +119,7 @@ runs at the deepest level of that. They take `--shard i/n` too.
 | Script stack | 16,384 frames; 640 nested runs through natives over all frames of a page, which is 320 levels of `forEach`, and 92 in an unoptimized build; going on with a generator counts as one too. The RangeError can be caught. `tests/smoke/depth.mjs` recurses through 58 kinds of natives in every mode of the program, with layout and parsers called at the deepest point, on a stack of 6 MB. The worst (constructors, `Symbol.toPrimitive`, iterators, `eval`) need 4.1 MB of the usual 8 (24 December, x86-64) | `native_limit`, engine/js/runtime.blood; `NATIVE_DEPTH`, app/render.blood |
 | Canvas pixels of a document | 512 MiB, then canvases stay empty | `cv_room`, canvas_context.blood |
 | Requests under way in a page | 10,000, then they fail at once | `MAX_OPEN`, engine/web/loader.blood |
-| Nodes from one parser | 1,000,000, then the input ends (note) | `html.Options.max_nodes` |
+| Nodes from one parser | 1,000,000, then the input ends (note) | `html5.Options.max_nodes` |
 | Boxes | 250,000, or 100,000 in a tree of over 600,000 nodes, then the page ends (note) | `layout.Options.max_boxes` |
 | Text in layout | 4 MB, then the page ends (note) | `MAX_TEXT`, layout/prep.blood |
 | Selector work in one style pass or query | 60 million compounds, then far matches are lost | `ALL`, css/match.blood |

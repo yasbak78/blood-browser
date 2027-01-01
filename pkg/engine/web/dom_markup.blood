@@ -9,7 +9,7 @@ priv fn markup_scripting(rt: js.Runtime) -> bool {
 
 /// "Fragment serializing": HTML or XML as the node's document is.
 priv fn markup_of(d: dom.Document, n: base.NodeId, outer: bool, scripts: bool) -> str {
-    if d.is_html(doc_of(d, n)) { html.serialize_with_scripting(d, n, outer, scripts) } else { xml_markup(d, n, outer) }
+    if d.is_html(doc_of(d, n)) { html5.serialize_with_scripting(d, n, outer, scripts) } else { xml_markup(d, n, outer) }
 }
 
 pub fn Element_inner_html(rt: js.Runtime, this: base.NodeId) -> str { markup_of(rt.host.doc, this, false, markup_scripting(rt)) }
@@ -50,7 +50,7 @@ pub fn parse_markup(mut rt: js.Runtime, context: base.NodeId, text: str, shadows
     let made = rt.host.doc.nodes.len()
     markup_room(mut rt, text)?
     if rt.host.doc.is_html(doc) {
-        let f = html.parse_fragment_with(mut rt.host.doc, context, text, html.Options { scripting: markup_scripting(rt), shadow_roots: shadows })
+        let f = html5.parse_fragment_with(mut rt.host.doc, context, text, html5.Options { scripting: markup_scripting(rt), shadow_roots: shadows })
         let registry = if rt.host.doc.is_element(context, base.atom.TEMPLATE) { NO_SLOT } else { registry_of(rt.host, context) }
         if registry != 0 { scope_fragment(mut rt.host, f, registry) }
         // Connected insertions enqueue upgrades after the outgoing children's
@@ -95,7 +95,7 @@ priv fn parse_xml_fragment(mut rt: js.Runtime, context: base.NodeId, text: str) 
     source.push(">")
     source.push(text)
     source.push("</r>")
-    let parsed = html.parse_xml_checked(source) catch { html.XmlError { .. } => { fail dom_error(mut rt, "SyntaxError", "The markup is not well-formed") } }
+    let parsed = html5.parse_xml_checked(source) catch { html5.XmlError { .. } => { fail dom_error(mut rt, "SyntaxError", "The markup is not well-formed") } }
     let f = rt.host.doc.create_fragment()
     let c = parsed.nodes[Document_document_element(parsed, parsed.root).ix].first
     while c.is_some() {
@@ -126,7 +126,7 @@ pub fn Element_set_html_unsafe(mut rt: js.Runtime, this: base.NodeId, v: str) fa
 pub fn ShadowRoot_set_html_unsafe(mut rt: js.Runtime, this: base.NodeId, v: str) fails { js.Throw } { set_inner_html(mut rt, this, v, true)? }
 
 priv fn get_html(rt: js.Runtime, n: base.NodeId, o: GetHTMLOptions) -> str {
-    html.serialize_with(rt.host.doc, n, false, html.Serialization {
+    html5.serialize_with(rt.host.doc, n, false, html5.Serialization {
         scripting: markup_scripting(rt), serializable_shadow_roots: o.serializable_shadow_roots, shadow_roots: o.shadow_roots.clone()
     })
 }
@@ -171,14 +171,14 @@ pub fn DOMParser_new(mut rt: js.Runtime) -> Handle { add_dom_parser(mut rt, DOMP
 
 /// Parse an HTML document beside the page's own. The parser builds under `Document.root`, so that
 /// is lent to the new document for a while.
-pub fn parse_html_document(mut rt: js.Runtime, text: str, options: html.Options) -> base.NodeId {
+pub fn parse_html_document(mut rt: js.Runtime, text: str, options: html5.Options) -> base.NodeId {
     let doc = rt.host.doc.create_document(dom.DocInfo { url: rt.host.doc.url.clone() }, 0)
     parse_into(mut rt, doc, text, options)
     doc
 }
 
 /// Parse a whole text as the contents of `doc`, a document without a window.
-pub fn parse_into(mut rt: js.Runtime, doc: base.NodeId, text: str, options: html.Options) {
+pub fn parse_into(mut rt: js.Runtime, doc: base.NodeId, text: str, options: html5.Options) {
     let root = rt.host.doc.root
     let quirks = rt.host.doc.quirks
     let logging = rt.host.doc.log_mutations
@@ -187,7 +187,7 @@ pub fn parse_into(mut rt: js.Runtime, doc: base.NodeId, text: str, options: html
     rt.host.doc.quirks = .No
     rt.host.doc.log_mutations = false
     let made = rt.host.doc.nodes.len()
-    let p = html.Parser.new(options)
+    let p = html5.Parser.new(options)
     p.feed_text(mut rt.host.doc, text)
     p.finish()
     while !(p.run(mut rt.host.doc) is .Done) {}
@@ -213,8 +213,8 @@ pub fn parse_into(mut rt: js.Runtime, doc: base.NodeId, text: str, options: html
 
 pub fn DOMParser_parse_from_string(mut rt: js.Runtime, this: Handle, text: str, kind: DOMParserSupportedType) -> base.NodeId {
     let content_type = base.own(kind.text())
-    if content_type == "text/html" { return parse_html_document(mut rt, text, html.Options { shadow_roots: false }) }
-    let parsed = html.parse_xml(text)
+    if content_type == "text/html" { return parse_html_document(mut rt, text, html5.Options { shadow_roots: false }) }
+    let parsed = html5.parse_xml(text)
     let doc = rt.host.doc.create_document(dom.DocInfo { url: rt.host.doc.url.clone(), content_type: move content_type }, dom.F_XML | dom.F_XML_DOCUMENT)
     let c = parsed.nodes[parsed.root.ix].first
     while c.is_some() {
@@ -226,7 +226,7 @@ pub fn DOMParser_parse_from_string(mut rt: js.Runtime, this: Handle, text: str, 
     doc
 }
 
-pub fn Document_parse_html_unsafe(mut rt: js.Runtime, text: str) -> base.NodeId { parse_html_document(mut rt, text, html.Options {}) }
+pub fn Document_parse_html_unsafe(mut rt: js.Runtime, text: str) -> base.NodeId { parse_html_document(mut rt, text, html5.Options {}) }
 
 pub struct XMLSerializer {}
 pub fn XMLSerializer_new(mut rt: js.Runtime) -> Handle { add_xml_serializer(mut rt, XMLSerializer {}) }

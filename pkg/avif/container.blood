@@ -48,7 +48,7 @@ priv fn charge(mut f:File,n:u64) fails { Bad } {
 }
 priv fn item(mut f:File,id:u64) -> u64 fails { Bad } {
     if id == 0 { fail .Invalid }
-    if f.ids.get_view(id) is .Some(k) { return k.to_owned() }
+    if f.ids.get_view(id) is .Some(k) { return k }
     let i = f.items.len()
     if i >= 4096 { fail .Invalid }
     f.items.push(Item {})

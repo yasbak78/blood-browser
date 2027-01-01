@@ -11,7 +11,7 @@ priv fn striped(name:str) -> (u32,u32) {
     let _ = element(mut d,tile,"rect",[("x","10"),("width","10"),("height","20"),("fill","blue")])
     let _ = element(mut d,tile,"path",[("id","line"),("d","M 0 26 L 60 26")])
     let ink = "url(#tile)"
-    let line = element(mut d,svg,"text",[("y",if name == "textPath" { "0" } else { "26" }),("font-size","30"),("fill",if name == "text" { ink } else { "none" })])
+    let line = element(mut d,svg,"text",[("y",if name == "textPath" { "0" } else { "26" }),("font-size","30"),("fill",if name == "text" { ink.clone() } else { "none" })])
     if name != "text" { line = element(mut d,line,name,[("href","#line"),("fill",ink)]) }
     let chars = d.create_text("MM")
     d.append(line,chars)

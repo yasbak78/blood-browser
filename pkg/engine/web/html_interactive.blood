@@ -10,7 +10,7 @@ priv fn html_toggle_event(mut rt: js.Runtime, n: base.NodeId, before: bool, open
 
 pub fn HTMLDialogElement_return_value(rt: js.Runtime, this: base.NodeId) -> str {
     let .Some(ix) = rt.host.html_api.fields.get_view(html_key(rt.host, this)) else { return "" }
-    rt.host.html_api.data[ix.to_owned()].return_value.clone()
+    rt.host.html_api.data[ix].return_value.clone()
 }
 pub fn HTMLDialogElement_set_return_value(mut rt: js.Runtime, this: base.NodeId, value: str) {
     let i = field_ix(mut rt.host, this)
@@ -19,7 +19,7 @@ pub fn HTMLDialogElement_set_return_value(mut rt: js.Runtime, this: base.NodeId,
 pub fn HTMLDialogElement_closed_by(rt: js.Runtime, this: base.NodeId) -> str {
     let key = lower(ha(rt.host.doc, this, "closedby"))
     if key is "any" | "none" | "closerequest" { return key }
-    if rt.host.html_api.fields.get_view(html_key(rt.host, this)) is .Some(i) && rt.host.html_api.data[i.to_owned()].modal && has_html(rt.host.doc, this, "open") { return "closerequest" }
+    if rt.host.html_api.fields.get_view(html_key(rt.host, this)) is .Some(i) && rt.host.html_api.data[i].modal && has_html(rt.host.doc, this, "open") { return "closerequest" }
     "none"
 }
 priv fn dialog_show(mut rt: js.Runtime, n: base.NodeId, modal: bool) fails { js.Throw } {
@@ -76,7 +76,7 @@ priv fn dialog_light_dismiss(mut rt: js.Runtime, n: base.NodeId) {
 pub fn PopoverTargetAttributes_popover_target_element(rt: js.Runtime, this: base.NodeId) -> base.NodeId {
     if !has_html(rt.host.doc, this, "popovertarget") { return base.NO_NODE }
     let id: view str = ha(rt.host.doc, this, "popovertarget")
-    if id == "" && rt.host.html_api.fields.get_view(html_key(rt.host, this)) is .Some(i) { return rt.host.html_api.data[i.to_owned()].pop_target }
+    if id == "" && rt.host.html_api.fields.get_view(html_key(rt.host, this)) is .Some(i) { return rt.host.html_api.data[i].pop_target }
     html_by_id(rt.host.doc, this, id)
 }
 pub fn PopoverTargetAttributes_set_popover_target_element(mut rt: js.Runtime, this: base.NodeId, v: base.NodeId) {

@@ -18,7 +18,7 @@ priv fn snapshot(h: web.Host, selector: str) -> ResultRow {
 priv fn direct(markup: str, url: str, source: str, selector: str) -> ResultRow fails { std.sys.IoError } {
     let rt = js.Runtime.new()?
     defer rt.close()
-    rt.host.doc = html.parse(markup, html.Options { scripting: true, charset: "utf-8" })
+    rt.host.doc = html5.parse(markup, html5.Options { scripting: true, charset: "utf-8" })
     rt.host.doc.url = url.clone()
     web.install_bindings(mut rt, false)
     rt.set_deadline(web.deadline_in(4000))

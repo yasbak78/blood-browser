@@ -554,7 +554,7 @@ priv fn enter_item(mut k: Walk, doc: dom.Document, mut f: Frame) {
     if num < 0 { num = 0 }
     if k.ix.defs.len() > 0 {
         if k.ix.defs.get_view(n.ix) is .Some(d) {
-            let i = d.to_owned()
+            let i = d
             if enter_note(mut k, mut f, i) { return }
         }
     }

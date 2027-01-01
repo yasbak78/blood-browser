@@ -207,7 +207,7 @@ pub fn HTMLOutputElement_type() -> str { "output" }
 pub fn HTMLOutputElement_value(d: dom.Document, this: base.NodeId) -> str { d.text_content(this) }
 pub fn HTMLOutputElement_default_value(rt: js.Runtime, this: base.NodeId) -> str {
     if rt.host.html_api.fields.get_view(html_key(rt.host, this)) is .Some(ix) {
-        let f = rt.host.html_api.data[ix.to_owned()]
+        let f = rt.host.html_api.data[ix]
         if f.dirty { return f.value.clone() }
     }
     rt.host.doc.text_content(this)

@@ -447,6 +447,7 @@ priv fn next_look(c: Cdp, p: web.Page) -> u64 {
     let far = now + 3_600_000_000_000
     if c.leave_by != 0 { far = c.leave_by }
     for f in c.frames { if f.live && f.go is .Some(g) { far = std.num.min(far, std.num.max(now, g.0)) } }
+    if !c.late.is_empty() && c.nav is .Some(nav) { far = std.num.min(far, std.num.max(now, nav.start_ns + LATE_READ_NS)) }
     if c.tools.seq != 0 {
         let when = if c.tools.ready > now { c.tools.ready } else { now + 10_000_000 }
         far = std.num.min(far,std.num.min(c.tools.deadline,when))

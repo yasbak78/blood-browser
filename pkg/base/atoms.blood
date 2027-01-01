@@ -29,7 +29,7 @@ pub fn Atoms.new() -> Atoms {
 
 /// The atom for `name`, adding it if it's new. Case matters: lower-case HTML names first.
 pub fn Atoms.intern(mut t: Atoms, name: str) -> Atom {
-    if t.ids.get_view(name) is .Some(ix) { return Atom { ix: ix.to_owned() } }
+    if t.ids.get_view(name) is .Some(ix) { return Atom { ix: ix } }
     let ix = t.names.len().to_u32()
     t.names.push(own(name))
     t.ids.insert(own(name), ix)
@@ -39,7 +39,7 @@ pub fn Atoms.intern(mut t: Atoms, name: str) -> Atom {
 /// The atom for `name` if some node or rule already uses it. A selector for a name no node has
 /// can't match, so lookups never need to grow the table.
 pub fn Atoms.find(t: Atoms, name: str) -> Option<Atom> {
-    if t.ids.get_view(name) is .Some(ix) { .Some(Atom { ix: ix.to_owned() }) } else { .None }
+    if t.ids.get_view(name) is .Some(ix) { .Some(Atom { ix: ix }) } else { .None }
 }
 
 pub fn Atoms.text(t: Atoms, a: Atom) -> view str { t.names[a.ix] }

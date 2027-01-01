@@ -2,7 +2,7 @@ namespace web
 
 priv fn html_fixture(mut rt: js.Runtime, markup: str) {
     install_bindings(mut rt, false)
-    let d = html.parse(markup, html.Options { charset: "utf-8" })
+    let d = html5.parse(markup, html5.Options { charset: "utf-8" })
     d.url = "https://example.test/dir/page"
     rt.host.doc = move d
     for i in 0..rt.host.doc.nodes.len() {

@@ -307,7 +307,12 @@ struct Builder {
     /// Length of `code` just after a `CLEAR`.
     cleared: u64 = 0
     outer: u32 = NIL
-    locals: Map<u32, u32>
+    local_keys: [u32; 16] = [0; 16]
+    local_regs: [u16; 16] = [0; 16]
+    local_len: u32 = 0
+    locals_overflow: Map<u32, u32> = Map.new()
+    scratch: Vec<u32> = []
+    scratch2: Vec<u32> = []
     jumps: Vec<Jump> = []
     resumable: bool = false
     async_gen: bool = false
@@ -332,6 +337,33 @@ fn Builder.reg(mut b: Builder) -> u32 {
     b.next += 1
     if b.next > b.high { b.high = b.next }
     n
+}
+
+@inline
+priv fn Builder.local_get(b: Builder, binding: u32) -> Option<u32> {
+    if binding == NIL { return .None }
+    for i in 0..b.local_len.to_u64() {
+        if b.local_keys[i] == binding { return .Some(b.local_regs[i].to_u32()) }
+    }
+    if !b.locals_overflow.is_empty() { return b.locals_overflow.lookup(binding) }
+    .None
+}
+
+@inline
+priv fn Builder.local_has(b: Builder, binding: u32) -> bool {
+    b.local_get(binding).is_some()
+}
+
+@inline
+priv fn Builder.local_set(mut b: Builder, binding: u32, reg: u32) {
+    if b.local_len < 16 && reg < 65536 {
+        let i = b.local_len.to_u64()
+        b.local_keys[i] = binding
+        b.local_regs[i] = reg.to_u16()
+        b.local_len += 1
+    } else {
+        b.locals_overflow.insert(binding, reg)
+    }
 }
 
 /// By default BIN takes two registers, including in wide form. Only
@@ -440,7 +472,15 @@ priv fn compile(mut rt: Runtime, number: u32) fails { Throw } {
         if syntax.is_none() { fail rt.syntax_error("Function text changed") }
         move syntax
     } else { Option.None }
-    let b = Builder { locals: Map.new(), ctor: info.ctor,
+    let ast_head = rt.units[info.unit].tree.funcs[info.index]
+    let src_len = (ast_head.to - ast_head.from).to_u64()
+    let code_cap = std.num.min(std.num.max(src_len / 2 + 16, 16u64), 4096u64)
+    let val_cap = std.num.min(std.num.max(src_len / 40 + 4, 4u64), 128u64)
+    let pos_cap = std.num.min(std.num.max(src_len / 16 + 4, 4u64), 512u64)
+    let site_cap = if src_len >= 128 { std.num.min(src_len / 48 + 4, 64u64) } else { 0u64 }
+    let b = Builder { ctor: info.ctor,
+        code: Vec.with_capacity(code_cap), values: Vec.with_capacity(val_cap)
+        call_positions: Vec.with_capacity(pos_cap), sites: Vec.with_capacity(site_cap)
         kernel_base: if rt.host.jit.is_some() { kernel_count(rt).to_u32() + 1 } else { 0 }
         first: rt.units[info.unit].first, origin: rt.code.len().to_u32()
         const_base: rt.consts.len().to_u32(), site_base: rt.sites.len().to_u32()
@@ -463,7 +503,7 @@ priv fn compile(mut rt: Runtime, number: u32) fails { Throw } {
     for record in b.records {
         b.code[record.0] = literal_shape(mut rt, info.unit, record.1)
     }
-    for table in b.switches { hash_cases(mut b.code, b.values, b.const_base, table.0, table.1) }
+    for table in b.switches { hash_cases(mut b.code, b.values, b.const_base, table.0, table.1, mut b.scratch) }
     for env in b.env_shapes {
         b.code[env.0] = scope_shape(mut rt, info.unit, env.1)
     }
@@ -533,19 +573,25 @@ priv fn case_slots(n: u32) -> u32 {
 
 /// The cases stand at the front in the order of the source. Move each to where its value will be looked for;
 /// of equal ones the first counts.
-priv fn hash_cases(mut code: Vec<u32>, values: [Value], first: u32, at: u32, n: u32) {
+priv fn hash_cases(mut code: Vec<u32>, values: [Value], first: u32, at: u32, n: u32, mut tmp: Vec<u32>) {
     let size = case_slots(n)
-    let cases: Vec<(u32, u32)> = []
-    for i in 0u32..n { cases.push((code[at + i * 2], code[at + i * 2 + 1])) }
+    let base = tmp.len()
+    for i in 0u32..n {
+        tmp.push(code[at + i * 2])
+        tmp.push(code[at + i * 2 + 1])
+    }
     for i in 0u32..size * 2 { code[at + i] = NIL }
-    for x in cases {
-        let bits = values[x.0 - first].bits
+    for j in 0..n.to_u64() {
+        let k = tmp[base + j * 2]
+        let dst = tmp[base + j * 2 + 1]
+        let bits = values[k - first].bits
         let i = case_hash(bits) & (size - 1)
         while code[at + i * 2] != NIL && values[code[at + i * 2] - first].bits != bits { i = (i + 1) & (size - 1) }
         if code[at + i * 2] != NIL { continue }
-        code[at + i * 2] = x.0
-        code[at + i * 2 + 1] = x.1
+        code[at + i * 2] = k
+        code[at + i * 2 + 1] = dst
     }
+    tmp.truncate(base)
 }
 
 /// What is asked about a function's syntax once it runs.
@@ -612,7 +658,7 @@ priv fn compile_body(mut b: Builder, u: Unit, index: u32) {
         let i: u32 = 0
         for param in u.tree.list(f.params) {
             let n = u.tree.nodes[param]
-            if n.op is .Ident && b.locals.lookup(u.tree.refs[n.b].binding) is .Some(dst) {
+            if n.op is .Ident && b.local_get(u.tree.refs[n.b].binding) is .Some(dst) {
                 b.emit(ARG, dst, i, 0)
                 i += 1
                 continue
@@ -692,12 +738,12 @@ priv fn enter_scope(mut b: Builder, u: Unit, scope: u32) {
             _ => true
         } { continue }
         if !heap && kind is .This && u.tree.funcs[s.func].kind != js.ast.FuncKind.DerivedConstructor {
-            b.locals.insert(ix, 2)
+            b.local_set(ix, 2)
             continue
         }
         let r = b.reg()
         if !heap {
-            b.locals.insert(ix, r)
+            b.local_set(ix, r)
             // Plain parameters are written by ARG before any expression.
             if kind is .Param && u.tree.funcs[s.func].simple_params { continue }
         }
@@ -712,7 +758,7 @@ priv fn enter_scope(mut b: Builder, u: Unit, scope: u32) {
                 for other in u.tree.list(u.tree.scopes[s.parent].bindings) {
                     let outer = u.tree.bindings[other]
                     if outer.name != binding.name || !(outer.kind is .Param | .Arguments) { continue }
-                    if b.locals.lookup(other) is .Some(reg) { b.emit(MOV, r, reg, 0) }
+                    if b.local_get(other) is .Some(reg) { b.emit(MOV, r, reg, 0) }
                     else {
                         let (levels, slot) = address(b, u, other)
                         if levels != NIL { b.emit(SCOPED, r, levels, slot) } else { b.emit(READ, r, binding.name, 0) }
@@ -756,7 +802,7 @@ priv fn leave_scope(mut b: Builder, u: Unit, scope: u32) {
 
 priv fn read_ref(mut b: Builder, u: Unit, ref_id: u32, dst: u32, optional: bool) {
     let ref = u.tree.refs[ref_id]
-    if b.locals.lookup(ref.binding) is .Some(r) {
+    if b.local_get(ref.binding) is .Some(r) {
         if ref.tdz { b.emit(CHECK, r, ref.name, 0) }
         if r != dst { b.emit(MOV, dst, r, 0) }
     } else { read_name(mut b, u, ref, dst, optional) }
@@ -764,7 +810,7 @@ priv fn read_ref(mut b: Builder, u: Unit, ref_id: u32, dst: u32, optional: bool)
 
 priv fn write_ref(mut b: Builder, u: Unit, ref_id: u32, src: u32, init: bool) {
     let ref = u.tree.refs[ref_id]
-    if b.locals.lookup(ref.binding) is .Some(r) {
+    if b.local_get(ref.binding) is .Some(r) {
         if !init && ref.tdz { b.emit(CHECK, r, ref.name, 0) }
         if !init && (u.tree.bindings[ref.binding].kind is .Const | .Import | .FunctionName) {
             b.emit(CONST_ERR, r, ref.name, if u.tree.bindings[ref.binding].kind is .FunctionName { 1 } else { 0 })
@@ -971,16 +1017,17 @@ priv fn expr(mut b: Builder, u: Unit, id: u32, dst: u32) {
         .Binary => {
             // `a + b + c + …` leans to the left, and pages glue thousands of pieces together: from the innermost
             // outwards, without going deeper for each.
-            let outer = left_spine(u, id, false)
-            let first = if outer.is_empty() { n } else { u.tree.nodes[u.tree.nodes[outer[outer.len() - 1]].a] }
+            let base = b.scratch.len()
+            push_left_spine(mut b.scratch, u, id, false)
+            let first = if b.scratch.len() == base { n } else { u.tree.nodes[u.tree.nodes[b.scratch[b.scratch.len() - 1]].a] }
             let lhs = binary_left(mut b, u, first, dst)
             let rhs = binary_rhs(mut b, u, first.b)
             b.emit_raw(BIN + (first.flags.to_u32() & 31), dst, lhs, rhs)
-            let i = outer.len()
-            while i != 0 {
-                i -= 1
+            while b.scratch.len() > base {
+                let at = b.scratch.len() - 1
+                let next = u.tree.nodes[b.scratch[at]]
+                b.scratch.truncate(at)
                 b.next = saved
-                let next = u.tree.nodes[outer[i]]
                 let right = binary_rhs(mut b, u, next.b)
                 b.emit_raw(BIN + (next.flags.to_u32() & 31), dst, dst, right)
             }
@@ -1003,7 +1050,7 @@ priv fn expr(mut b: Builder, u: Unit, id: u32, dst: u32) {
                     b.emit(DEL, dst, obj, k)
                 }
             } else if flag == 6 && arg.op is .Ident {
-                if b.locals.contains(u.tree.refs[arg.b].binding) { b.load(dst, FALSE) }
+                if b.local_has(u.tree.refs[arg.b].binding) { b.load(dst, FALSE) }
                 else { b.emit(DEL_NAME, dst, arg.a, 0) }
             } else {
                 let from = local_read(b, u, arg)
@@ -1017,32 +1064,35 @@ priv fn expr(mut b: Builder, u: Unit, id: u32, dst: u32) {
         }
         .Cond => {
             // `a ? b : c ? d : …` leans to the right.
-            let ends: Vec<u32> = []
+            let ends_base = b.scratch2.len()
             let at = n
             loop {
-                let other: Vec<u32> = []
-                branch(mut b, u, at.a, dst, false, mut other)
+                let other_base = b.scratch.len()
+                branch(mut b, u, at.a, dst, false)
                 expr(mut b, u, at.b, dst)
-                ends.push(b.jump(JMP, 0))
-                for j in other { b.patch(j) }
+                b.scratch2.push(b.jump(JMP, 0))
+                for i in other_base..b.scratch.len() { let j = b.scratch[i]; b.patch(j) }
+                b.scratch.truncate(other_base)
                 b.next = saved
                 if !(u.tree.nodes[at.c].op is .Cond) || !b.error.is_empty() { break }
                 at = u.tree.nodes[at.c]
             }
             expr(mut b, u, at.c, dst)
-            for end in ends { b.patch(end) }
+            for i in ends_base..b.scratch2.len() { let end = b.scratch2[i]; b.patch(end) }
+            b.scratch2.truncate(ends_base)
         }
         .And | .Or | .Coalesce => {
-            let outer = left_spine(u, id, true)
-            let first = if outer.is_empty() { n } else { u.tree.nodes[u.tree.nodes[outer[outer.len() - 1]].a] }
+            let base = b.scratch.len()
+            push_left_spine(mut b.scratch, u, id, true)
+            let first = if b.scratch.len() == base { n } else { u.tree.nodes[u.tree.nodes[b.scratch[b.scratch.len() - 1]].a] }
             expr(mut b, u, first.a, dst)
             let j = skip_logic(mut b, first.op, dst)
             expr(mut b, u, first.b, dst)
             b.patch(j)
-            let i = outer.len()
-            while i != 0 {
-                i -= 1
-                let next = u.tree.nodes[outer[i]]
+            while b.scratch.len() > base {
+                let at = b.scratch.len() - 1
+                let next = u.tree.nodes[b.scratch[at]]
+                b.scratch.truncate(at)
                 let k = skip_logic(mut b, next.op, dst)
                 expr(mut b, u, next.b, dst)
                 b.patch(k)
@@ -1424,7 +1474,7 @@ priv fn stmt(mut b: Builder, u: Unit, id: u32) {
                     b.next = r + 1
                     continue
                 }
-                if n.flags < 3 && lhs.op is .Ident && b.locals.lookup(u.tree.refs[lhs.b].binding) is .Some(local) && into_local(mut b, u, d.b, local) {
+                if n.flags < 3 && lhs.op is .Ident && b.local_get(u.tree.refs[lhs.b].binding) is .Some(local) && into_local(mut b, u, d.b, local) {
                     infer_binding_name(mut b, u, d.a, d.b, local)
                     b.next = r + 1
                     continue
@@ -1451,30 +1501,36 @@ priv fn stmt(mut b: Builder, u: Unit, id: u32) {
                 // with the same spelling. A lookup starting at the block would
                 // just assign the function to itself.
                 let outside = u.tree.refs[n.c]
-                if !b.locals.contains(outside.binding) && !b.locals.contains(u.tree.refs[n.b].binding) && address(b, u, outside.binding).0 == NIL {
+                if !b.local_has(outside.binding) && !b.local_has(u.tree.refs[n.b].binding) && address(b, u, outside.binding).0 == NIL {
                     b.emit(WRITE, r, outside.name, 3)
                 } else { write_ref(mut b, u, n.c, r, false) }
             } else { assign_implicit_arguments(mut b, u, n) }
         }
         .If => {
             // A chain of `else if` is a list, however long.
-            let ends: Vec<u32> = []
+            let ends_base = b.scratch2.len()
             let at = n
             loop {
                 b.next = saved
                 let r = b.reg()
                 if b.script { b.load(0, UNDEFINED) }
-                let other: Vec<u32> = []
-                branch(mut b, u, at.a, r, false, mut other)
+                let other_base = b.scratch.len()
+                branch(mut b, u, at.a, r, false)
                 stmt(mut b, u, at.b)
-                if at.c == NIL || !b.error.is_empty() { for j in other { b.patch(j) }; break }
-                ends.push(b.jump(JMP, 0))
-                for j in other { b.patch(j) }
+                if at.c == NIL || !b.error.is_empty() {
+                    for i in other_base..b.scratch.len() { let j = b.scratch[i]; b.patch(j) }
+                    b.scratch.truncate(other_base)
+                    break
+                }
+                b.scratch2.push(b.jump(JMP, 0))
+                for i in other_base..b.scratch.len() { let j = b.scratch[i]; b.patch(j) }
+                b.scratch.truncate(other_base)
                 if u.tree.nodes[at.c].op is .If { at = u.tree.nodes[at.c]; continue }
                 stmt(mut b, u, at.c)
                 break
             }
-            for end in ends { b.patch(end) }
+            for i in ends_base..b.scratch2.len() { let end = b.scratch2[i]; b.patch(end) }
+            b.scratch2.truncate(ends_base)
         }
         .Return | .Throw => {
             let r = if n.a == NIL || b.async_gen { NIL } else { local_read(b, u, u.tree.nodes[n.a]) }
@@ -1543,7 +1599,7 @@ priv fn assign_implicit_arguments(mut b: Builder, u: Unit, n: js.ast.Node) {
             let r = b.reg()
             read_ref(mut b, u, n.b, r, false)
             let (levels, slot) = address(b, u, ix)
-            if b.locals.lookup(ix) is .Some(dst) { b.emit(MOV, dst, r, 0) }
+            if b.local_get(ix) is .Some(dst) { b.emit(MOV, dst, r, 0) }
             else if levels != NIL { b.emit(SET_SCOPED, r, levels * 2 + 1, slot) }
             else { b.emit(WRITE, r, ref.name, if u.tree.bindings[ref.binding].captured { 3 } else { 0 }) }
             return
@@ -1637,8 +1693,8 @@ priv fn switch_stmt(mut b: Builder, u: Unit, n: js.ast.Node) {
     enter_scope(mut b, u, n.c)
     hoist(mut b, u, n.c)
     push_target(mut b, NIL, false)
-    let jumps: Vec<u32> = []
-    let entries: Vec<u32> = []
+    let jumps_base = b.scratch.len()
+    let entries_base = b.scratch2.len()
     let arms = u.tree.list(n.b)
     // Constants next to each other are looked up at once, up to `ends`. The comparisons one by one stay behind
     // the table, for numbers that aren't integers and strings that were just put together.
@@ -1664,36 +1720,40 @@ priv fn switch_stmt(mut b: Builder, u: Unit, n: js.ast.Node) {
                 let k = table
                 for i in at..ends {
                     let probe = u.tree.nodes[arms[i]].a
-                    if probe == NIL { entries.push(NIL); continue }
+                    if probe == NIL { b.scratch2.push(NIL); continue }
                     let known = constant_value(u, probe)
                     // `case -0` is also the case of 0.
                     b.code[k] = b.constant(if known.is_double() && known.as_num() == 0.0 { Value.int(0) } else { known })
-                    entries.push(k + 1)
+                    b.scratch2.push(k + 1)
                     k += 2
                 }
             } else {
                 // Too few: compare them, and look again behind them.
                 if ends == at { ends += 1 }
-                for _ in at..ends { entries.push(NIL) }
+                for _ in at..ends { b.scratch2.push(NIL) }
             }
         }
-        if item.a == NIL { jumps.push(NIL); continue }
+        if item.a == NIL { b.scratch.push(NIL); continue }
         let saved = b.next
         let probe = binary_rhs(mut b, u, item.a)
         // The branch is taken when `!==` is false.
         b.emit_raw(JFCMP | (15 << 24), value, NIL, probe)
         b.next = saved
-        jumps.push(b.code.len().to_u32() - 2)
+        b.scratch.push(b.code.len().to_u32() - 2)
     }
     if miss != NIL { b.patch(miss) }
     let other = b.jump(JMP, 0)
     let i: u64 = 0
     for arm in u.tree.list(n.b) {
-        if jumps[i] == NIL { b.patch(other); other = NIL } else { b.patch(jumps[i]) }
-        if entries[i] != NIL { b.patch(entries[i]) }
+        let j = b.scratch[jumps_base + i]
+        let e = b.scratch2[entries_base + i]
+        if j == NIL { b.patch(other); other = NIL } else { b.patch(j) }
+        if e != NIL { b.patch(e) }
         statements(mut b, u, u.tree.nodes[arm].b)
         i += 1
     }
+    b.scratch.truncate(jumps_base)
+    b.scratch2.truncate(entries_base)
     if other != NIL { b.patch(other) }
     finish_target(mut b)
     leave_scope(mut b, u, n.c)
@@ -1761,7 +1821,7 @@ priv fn loop_stmt(mut b: Builder, u: Unit, n: js.ast.Node, label: u32) {
     b.load(0, UNDEFINED)
     let start = b.here()
     let end = NIL
-    let ends: Vec<u32> = []
+    let ends_base = b.scratch.len()
     let close = NIL
     let pending = b.next
     if iter {
@@ -1787,8 +1847,11 @@ priv fn loop_stmt(mut b: Builder, u: Unit, n: js.ast.Node, label: u32) {
         if scope != NIL && u.tree.scopes[scope].heap { b.emit(REENV, 1, 0, 0) }
         if direct == NIL { pattern(mut b, u, target, cond_reg, lhs.op is .VarDecl) }
     } else if cond != NIL && n.op != js.ast.Op.DoWhile {
-        branch(mut b, u, cond, cond_reg, false, mut ends)
-        if ends.len() == 1 { end = ends[0]; ends = [] }
+        branch(mut b, u, cond, cond_reg, false)
+        if b.scratch.len() == ends_base + 1 {
+            end = b.scratch[ends_base]
+            b.scratch.truncate(ends_base)
+        }
     }
     push_target(mut b, label, true)
     stmt(mut b, u, body)
@@ -1810,7 +1873,8 @@ priv fn loop_stmt(mut b: Builder, u: Unit, n: js.ast.Node, label: u32) {
     finish_target(mut b)
     if close != NIL { iterator_cleanup(mut b, pending, it, close) }
     if end != NIL { b.patch(end) }
-    for j in ends { b.patch(j) }
+    for i in ends_base..b.scratch.len() { let j = b.scratch[i]; b.patch(j) }
+    b.scratch.truncate(ends_base)
     end_resources(mut b, cleanup)
     leave_scope(mut b, u, scope)
 }
@@ -1826,7 +1890,7 @@ priv fn compile_class(mut b: Builder, u: Unit, id: u32, dst: u32, inferred: u32)
     for i in cl.first_member..cl.first_member + cl.member_count {
         let m = u.tree.members[i]
         if m.private {
-            if b.locals.lookup(m.binding) is .Some(r) { b.emit(MOV, key, r, 0) }
+            if b.local_get(m.binding) is .Some(r) { b.emit(MOV, key, r, 0) }
             else {
                 let (levels, slot) = address(b, u, m.binding)
                 if levels != NIL { b.emit(SCOPED, key, levels, slot) } else { b.emit(READ, key, m.key, 0) }
@@ -1836,7 +1900,7 @@ priv fn compile_class(mut b: Builder, u: Unit, id: u32, dst: u32, inferred: u32)
         b.emit(CLASS_MEMBER, dst, key, i)
     }
     if cl.binding != NIL {
-        if b.locals.lookup(cl.binding) is .Some(r) { b.emit(MOV, r, dst, 0) }
+        if b.local_get(cl.binding) is .Some(r) { b.emit(MOV, r, dst, 0) }
         else {
             let (levels, slot) = address(b, u, cl.binding)
             if levels != NIL { b.emit(SET_SCOPED, dst, levels * 2 + 1, slot) } else { b.emit(WRITE, dst, cl.name, 1) }
@@ -1895,7 +1959,7 @@ priv fn local_read(b: Builder, u: Unit, n: js.ast.Node) -> u32 {
     if !(n.op is .Ident | .This) || n.b == NIL { return NIL }
     let ref = u.tree.refs[n.b]
     if ref.tdz || ref.dynamic { return NIL }
-    b.locals.lookup(ref.binding) ?? NIL
+    b.local_get(ref.binding) ?? NIL
 }
 
 /// Do not delay reading the left operand past an expression that might
@@ -1904,9 +1968,8 @@ priv fn simple_rhs(u: Unit, id: u32) -> bool {
     u.tree.nodes[id].op is .Ident | .This || !constant_value(u, id).is_empty()
 }
 
-/// The operators whose left side is one of their kind again, from `id` inwards; the innermost isn't among them.
-priv fn left_spine(u: Unit, id: u32, logic: bool) -> Vec<u32> {
-    let out: Vec<u32> = []
+/// Pushes operators whose left side is one of their kind again, from `id` inwards; the innermost isn't among them.
+priv fn push_left_spine(mut out: Vec<u32>, u: Unit, id: u32, logic: bool) {
     let at = id
     loop {
         let left = u.tree.nodes[at].a
@@ -1916,7 +1979,20 @@ priv fn left_spine(u: Unit, id: u32, logic: bool) -> Vec<u32> {
         out.push(at)
         at = left
     }
-    out
+}
+
+priv fn left_spine_exceeds(u: Unit, id: u32, logic: bool, limit: u64) -> bool {
+    let at = id
+    let n: u64 = 0
+    loop {
+        let left = u.tree.nodes[at].a
+        if left == NIL { return false }
+        let op = u.tree.nodes[left].op
+        if !(if logic { op is .And | .Or | .Coalesce } else { op is .Binary }) { return false }
+        n += 1
+        if n > limit { return true }
+        at = left
+    }
 }
 
 priv fn binary_rhs(mut b: Builder, u: Unit, id: u32) -> u32 {
@@ -1949,9 +2025,9 @@ priv fn binary_left(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) -> u32 {
 priv const JFCMP: u32 = 127
 priv const STEP_LOCAL: u32 = 118
 
-/// Jumps to be patched for when the condition is `when`; control falls through otherwise. No value is
-/// made of `&&`, `||` and `!`.
-priv fn branch(mut b: Builder, u: Unit, id: u32, tmp: u32, when: bool, mut to: Vec<u32>) {
+/// Jumps to be patched for when the condition is `when` are pushed onto `b.scratch`; control falls
+/// through otherwise. No value is made of `&&`, `||` and `!`.
+priv fn branch(mut b: Builder, u: Unit, id: u32, tmp: u32, when: bool) {
     if !b.error.is_empty() { return }
     if b.depth >= 384 { b.error = "Expression nesting limit"; return }
     let n = u.tree.nodes[id]
@@ -1959,18 +2035,22 @@ priv fn branch(mut b: Builder, u: Unit, id: u32, tmp: u32, when: bool, mut to: V
     b.depth += 1
     defer { b.depth -= 1 }
     match n.op {
-        .Paren => { branch(mut b, u, n.a, tmp, when, mut to); return }
-        .Unary if op & 7 == 2 => { branch(mut b, u, n.a, tmp, !when, mut to); return }
-        .And | .Or if b.depth > 128 && left_spine(u, id, true).len() > 64 => {}
+        .Paren => { branch(mut b, u, n.a, tmp, when); return }
+        .Unary if op & 7 == 2 => { branch(mut b, u, n.a, tmp, !when); return }
+        .And | .Or if b.depth > 128 && left_spine_exceeds(u, id, true, 64) => {}
         .And | .Or => {
             if when == (n.op is .Or) {
-                branch(mut b, u, n.a, tmp, when, mut to)
-                branch(mut b, u, n.b, tmp, when, mut to)
+                branch(mut b, u, n.a, tmp, when)
+                branch(mut b, u, n.b, tmp, when)
             } else {
-                let past: Vec<u32> = []
-                branch(mut b, u, n.a, tmp, !when, mut past)
-                branch(mut b, u, n.b, tmp, when, mut to)
-                for j in past { b.patch(j) }
+                let past_base = b.scratch.len()
+                branch(mut b, u, n.a, tmp, !when)
+                let past_end = b.scratch.len()
+                branch(mut b, u, n.b, tmp, when)
+                for i in past_base..past_end { let j = b.scratch[i]; b.patch(j) }
+                let count = b.scratch.len() - past_end
+                for k in 0..count { b.scratch[past_base + k] = b.scratch[past_end + k] }
+                b.scratch.truncate(past_base + count)
             }
             return
         }
@@ -1984,14 +2064,14 @@ priv fn branch(mut b: Builder, u: Unit, id: u32, tmp: u32, when: bool, mut to: V
             let rhs = if op <= 15 && u.tree.nodes[n.b].op is .Null { NIL } else { binary_rhs(mut b, u, n.b) }
             b.emit_raw(JFCMP | (relation << 24), lhs, NIL, rhs)
             b.next = saved
-            to.push(b.code.len().to_u32() - 2)
+            b.scratch.push(b.code.len().to_u32() - 2)
             return
         }
         _ => {}
     }
     let from = local_read(b, u, n)
     if from == NIL { expr(mut b, u, id, tmp); from = tmp }
-    to.push(b.jump(if when { JT } else { JF }, from))
+    b.scratch.push(b.jump(if when { JT } else { JF }, from))
 }
 
 /// Evaluate into the register of a variable, if that can be done without touching it before the end:
@@ -2026,19 +2106,21 @@ priv fn effect(mut b: Builder, u: Unit, id: u32) {
         .Seq => { for x in u.tree.list(n.a) { effect(mut b, u, x) } }
         .Unary if n.flags & 7 == 2 || n.flags & 7 == 5 => effect(mut b, u, n.a)
         .And | .Or => {
-            let end: Vec<u32> = []
+            let end_base = b.scratch.len()
             let tmp = b.reg()
-            branch(mut b, u, n.a, tmp, n.op is .Or, mut end)
+            branch(mut b, u, n.a, tmp, n.op is .Or)
             effect(mut b, u, n.b)
-            for j in end { b.patch(j) }
+            for i in end_base..b.scratch.len() { let j = b.scratch[i]; b.patch(j) }
+            b.scratch.truncate(end_base)
         }
         .Cond => {
-            let other: Vec<u32> = []
+            let other_base = b.scratch.len()
             let tmp = b.reg()
-            branch(mut b, u, n.a, tmp, false, mut other)
+            branch(mut b, u, n.a, tmp, false)
             effect(mut b, u, n.b)
             let end = b.jump(JMP, 0)
-            for j in other { b.patch(j) }
+            for i in other_base..b.scratch.len() { let j = b.scratch[i]; b.patch(j) }
+            b.scratch.truncate(other_base)
             effect(mut b, u, n.c)
             b.patch(end)
         }

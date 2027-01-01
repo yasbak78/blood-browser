@@ -140,7 +140,7 @@ priv fn lifecycle(mut rt: js.Runtime, proto: js.Value, i: u64) -> js.Value fails
 
 pub fn CustomElementRegistry_get(rt: js.Runtime, this: Ref, name: str) -> js.Value {
     let .Some(a) = rt.host.doc.atoms.find(name) else { return js.UNDEFINED }
-    if rt.host.dom.custom.by_name.get_view(registry_key(this.ix, a)) is .Some(i) { rt.host.dom.custom.defs[i.to_owned()].ctor } else { js.UNDEFINED }
+    if rt.host.dom.custom.by_name.get_view(registry_key(this.ix, a)) is .Some(i) { rt.host.dom.custom.defs[i].ctor } else { js.UNDEFINED }
 }
 pub fn CustomElementRegistry_get_name(rt: js.Runtime, this: Ref, ctor: js.Value) -> Option<str> {
     for i in 0..rt.host.dom.custom.defs.len() {
@@ -167,7 +167,7 @@ pub fn CustomElementRegistry_upgrade(mut rt: js.Runtime, this: Ref, root: base.N
 
 // Finding definitions
 
-priv fn definition_named(s: CustomState, registry: u32, a: base.Atom) -> Option<u32> { if s.by_name.get_view(registry_key(registry, a)) is .Some(i) { .Some(i.to_owned()) } else { .None } }
+priv fn definition_named(s: CustomState, registry: u32, a: base.Atom) -> Option<u32> { if s.by_name.get_view(registry_key(registry, a)) is .Some(i) { .Some(i) } else { .None } }
 
 /// "Look up a custom element definition" for a tag and an `is` value.
 priv fn look_up(s: CustomState, registry: u32, local: base.Atom, is: base.Atom) -> Option<u32> {

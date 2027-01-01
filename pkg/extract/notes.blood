@@ -19,7 +19,7 @@ priv fn near_target(doc: dom.Document, n: base.NodeId, targets: Map<u32, u32>, h
         if at.is_none() { break }
         let id = doc.nodes[at.ix].id
         if id != base.NO_ATOM {
-            if targets.get_view(id.ix) is .Some(t) { if t.to_owned() == at.ix { return at } }
+            if targets.get_view(id.ix) is .Some(t) { if t == at.ix { return at } }
         }
         at = doc.nodes[at.ix].parent
     }
@@ -58,7 +58,7 @@ priv fn build_notes(mut ix: NoteIndex, mut notes: Vec<Note>, doc: dom.Document) 
     for i in 0..n {
         let id = doc.nodes[i].id
         if id == base.NO_ATOM { continue }
-        if targets.get_view(id.ix) is .Some(t) { if t.to_owned() == std.u32.MAX { targets.insert(id.ix, i.to_u32()) } }
+        if targets.get_view(id.ix) is .Some(t) { if t == std.u32.MAX { targets.insert(id.ix, i.to_u32()) } }
     }
     // From the target around each link to the target it names.
     let pairs: Set<(u32, u32)> = Set.new()
@@ -66,8 +66,8 @@ priv fn build_notes(mut ix: NoteIndex, mut notes: Vec<Note>, doc: dom.Document) 
     for l in links {
         let from = near_target(doc, base.NodeId { ix: l.0 }, targets, 8)
         let to = targets.get_view(l.1) ?? std.u32.MAX
-        ends.push((from.ix, to.to_owned()))
-        if from.is_some() { let _ = pairs.insert((from.ix, to.to_owned())) }
+        ends.push((from.ix, to))
+        if from.is_some() { let _ = pairs.insert((from.ix, to)) }
     }
     let labels: Set<str> = Set.new()
     for i in 0..links.len() {
@@ -77,7 +77,7 @@ priv fn build_notes(mut ix: NoteIndex, mut notes: Vec<Note>, doc: dom.Document) 
         if !is_note_body(doc, e.1) || !is_ref_mark(doc, a) || e.1 < a.ix { continue }
         let no = notes.len().to_u32()
         if ix.defs.get_view(e.1) is .Some(d) {
-            no = d.to_owned()
+            no = d
         } else {
             let label = note_label(doc, a, labels, notes.len() + 1)
             let _ = labels.insert(label.clone())

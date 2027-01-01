@@ -1,5 +1,5 @@
 /// Test-only sink compiled beside the tokenizer in a disposable copy of the package.
-namespace html
+namespace html5
 
 priv fn capture_tag(mut p: Parser, doc: dom.Document) {
     let name = base.own(doc.atoms.text(p.tag_name))

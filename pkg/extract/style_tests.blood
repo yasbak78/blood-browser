@@ -39,7 +39,7 @@ test "selector text respects hidden ancestors and computed case" {
 
 test "noscript is part of the page only without scripts" {
     for scripts in [true, false] {
-        let d = html.parse("<style>div > *{display:block !important}</style><div><noscript><b>fallback</b></noscript><p>text</p></div>", html.Options { scripting: scripts })
+        let d = html5.parse("<style>div > *{display:block !important}</style><div><noscript><b>fallback</b></noscript><p>text</p></div>", html5.Options { scripting: scripts })
         let engine = css.Engine.new(css.Media { scripting: scripts })
         engine.set_sheets([css.parse_sheet(d.text_content(d.find(d.root, base.atom.STYLE)), "")])
         let s = engine.style_all(mut d)

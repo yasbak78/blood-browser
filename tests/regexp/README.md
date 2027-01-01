@@ -1,6 +1,6 @@
 # ECMAScript regular expressions
 
-Run from the root with Blood 0.0.21 on PATH and Node 24 (measurements:
+Run from the root with Blood 0.0.28 on PATH and Node 24 (measurements:
 v24.22.1, Unicode 17). No Node or host calls in the matcher. The standalone
 driver builds just the pure regexp files and base under out/regexp.
 

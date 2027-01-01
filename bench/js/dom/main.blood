@@ -5,7 +5,7 @@ namespace jsdom
 priv fn sample(setup: str, src: str) -> str fails { std.sys.IoError } {
     let rt = js.Runtime.new()?
     defer rt.close()
-    rt.host.doc = html.parse("<!doctype html><html><head></head><body><div id=root></div><table><tbody id=t></tbody></table></body></html>", html.Options {})
+    rt.host.doc = html5.parse("<!doctype html><html><head></head><body><div id=root></div><table><tbody id=t></tbody></table></body></html>", html5.Options {})
     rt.host.doc.url = "https://example.test/"
     web.install_bindings(mut rt, false)
     rt.set_deadline(std.perf.now_ns() + 30000000000)

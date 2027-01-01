@@ -1,7 +1,7 @@
 namespace css
 
 test "attribute selectors find SVG names with capitals, and `*|` looks in every namespace" {
-    let d = html.parse(std.bytes.of_str("<svg viewBox='0 0 10 10' preserveAspectRatio=none height=20><use xlink:href='#a'/><use href='#a'/></svg><div viewBox=x DATA-Foo=1></div>"), html.Options {})
+    let d = html5.parse(std.bytes.of_str("<svg viewBox='0 0 10 10' preserveAspectRatio=none height=20><use xlink:href='#a'/><use href='#a'/></svg><div viewBox=x DATA-Foo=1></div>"), html5.Options {})
     // How many elements match, the same in Chrome.
     for (text, want) in [
         ("svg[viewBox]", 1u64), ("[viewBox]", 2), ("svg[viewBox='0 0 10 10']", 1), ("svg[viewBox=x]", 0), ("svg[viewBox^='0 0']", 1),
@@ -18,7 +18,7 @@ test "attribute selectors find SVG names with capitals, and `*|` looks in every 
 }
 
 test "of two attributes with one local name either may have the value" {
-    let d = html.parse(std.bytes.of_str("<svg><use href='#a' xlink:href='#b'/></svg>"), html.Options {})
+    let d = html5.parse(std.bytes.of_str("<svg><use href='#a' xlink:href='#b'/></svg>"), html5.Options {})
     for (text, want) in [("use[*|href='#a']", 1u64), ("use[*|href='#b']", 1), ("use[*|href='#c']", 0), ("use[href='#a']", 1), ("use[href='#b']", 0)] {
         assert query(d, d.root, parse_selector(text)?, false).len() == want
     }
@@ -57,7 +57,7 @@ test "attribute selectors fold case for HTML elements in the pages made for text
 }
 
 test "a declared prefix does not find an SVG attribute that has no namespace" {
-    let d = html.parse(std.bytes.of_str("<svg viewBox='0 0 10 10'></svg>"), html.Options {})
+    let d = html5.parse(std.bytes.of_str("<svg viewBox='0 0 10 10'></svg>"), html5.Options {})
     let prefixes: Map<str,str> = Map.new()
     prefixes.insert("v", "svg")
     assert query(d, d.root, selector_with_prefixes("[v|viewBox]", prefixes)?, false).is_empty()
@@ -65,7 +65,7 @@ test "a declared prefix does not find an SVG attribute that has no namespace" {
 }
 
 test "style rules follow SVG attributes with capitals as they come and go" {
-    let d = html.parse(std.bytes.of_str("<svg></svg>"), html.Options {})
+    let d = html5.parse(std.bytes.of_str("<svg></svg>"), html5.Options {})
     let svg = query(d, d.root, parse_selector("svg")?, true)[0]
     let name = d.atoms.intern("viewBox")
     let e = Engine.new(Media {})
@@ -84,7 +84,7 @@ test "style rules follow SVG attributes with capitals as they come and go" {
 }
 
 test "a sibling rule follows an attribute in a namespace as it comes and goes" {
-    let d = html.parse(std.bytes.of_str("<svg><use></use><rect></rect></svg>"), html.Options {})
+    let d = html5.parse(std.bytes.of_str("<svg><use></use><rect></rect></svg>"), html5.Options {})
     let link = query(d, d.root, parse_selector("use")?, true)[0]
     let rect = query(d, d.root, parse_selector("rect")?, true)[0]
     let name = d.atoms.intern("href")

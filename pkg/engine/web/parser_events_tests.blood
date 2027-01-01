@@ -88,7 +88,7 @@ test "markup: elements around a drawing that capture load hear it" {
 
 test "markup: a drawing that hasn't ended yet hears nothing" {
     let doc = dom.Document.new()
-    let p = html.Parser.new(html.Options {})
+    let p = html5.Parser.new(html5.Options {})
     p.feed_text(mut doc, "<svg><svg id=i><rect/>")
     let _ = p.run(mut doc)
     let svgs: Vec<base.NodeId> = []

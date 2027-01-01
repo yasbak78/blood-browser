@@ -56,6 +56,8 @@ All notable changes to Blood Browser are documented in this file.
   `gap-x-3` became a cross. Such labels are written out, and text for screen readers tells
   what an unknown icon means.
 - Clicks go through the parts of an element that `clip-path` cuts away.
+- On Windows, `localhost` pages from a server that listens on IPv4 only no longer
+  wait a quarter of a second for the refused IPv6 address.
 
 The repository's earlier history does not provide a maintained changelog. See
 [GitHub releases](https://github.com/context-dot-dev/blood-browser/releases)

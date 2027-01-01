@@ -70,7 +70,7 @@ priv fn form_states(mut h: Host, controls: [base.NodeId]) -> Map<u32, u8> {
         let tag = base.own(html_tag(h.doc, n))
         if tag is "form" | "fieldset" { continue }
         if tag == "input" { remember_pattern(mut h, n) }
-        let missing = if radios.get_view(n.ix) is .Some(m) { m.to_owned() } else { value_missing(h, n) }
+        let missing = if radios.get_view(n.ix) is .Some(m) { m } else { value_missing(h, n) }
         let (bits, invalid) = control_state(h, n, tag, missing)
         if bits != 0 { out.insert(n.ix, bits) }
         if !invalid { continue }
@@ -114,7 +114,7 @@ priv fn shows_placeholder(h: Host, n: base.NodeId, tag: str) -> bool {
     if !has_html(h.doc, n, "placeholder") { return false }
     if tag != "textarea" && !(tag == "input" && input_type(h.doc, n) is "text" | "search" | "url" | "tel" | "email" | "password" | "number") { return false }
     // What was typed into a number field shows, though it is no value.
-    if h.html_api.fields.get_view(html_key(h, n)) is .Some(i) && h.html_api.data[i.to_owned()].bad_input { return false }
+    if h.html_api.fields.get_view(html_key(h, n)) is .Some(i) && h.html_api.data[i].bad_input { return false }
     field_text(h, n).is_empty()
 }
 

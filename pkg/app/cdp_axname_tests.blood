@@ -57,3 +57,22 @@ test "roles and names given by the internals of custom elements, below attribute
         </script>
         """)? == ""
 }
+
+test "roles: only unnamespaced ARIA attributes override presentation or mark an empty SVG" {
+    assert ax_wrong("""
+        <img id=photo role=none data-w="none:"><img role=none aria-label=label data-w="image:label">
+        <svg id=icon data-w="none:"></svg><svg aria-pressed=true data-w="image:"></svg>
+        <script>
+        document.getElementById('photo').setAttributeNS('urn:test', 'x:aria-label', 'label');
+        document.getElementById('icon').setAttributeNS('urn:test', 'x:aria-pressed', 'true');
+        </script>
+        """)? == ""
+}
+
+test "names: media and CSS alternatives count once when a button also owns its child" {
+    assert ax_wrong("""
+        <style>#icon { content: url(icon.png) / "star" }</style>
+        <button aria-owns=v data-w="button:Unable to play media."><video id=v></video></button>
+        <button aria-owns=icon data-w="button:star"><img id=icon></button>
+        """)? == ""
+}

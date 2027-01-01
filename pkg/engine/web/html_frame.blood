@@ -78,7 +78,7 @@ priv fn frame_access(h: Host, a: u32, b: u32) -> bool {
 
 priv fn frame_for(mut rt: js.Runtime, n: base.NodeId) -> u32 {
     if !connected(rt.host.doc, n) { return NO_SLOT }
-    if rt.host.view.frames.get_view(n.ix) is .Some(i) { return i.to_owned() }
+    if rt.host.view.frames.get_view(n.ix) is .Some(i) { return i }
     // A script can observe a parser-created iframe before the next scan.
     if rt.host.o.scripts || rt.host.o.visuals { add_frame(mut rt.host, n) }
     else if has_html(rt.host.doc, n, "srcdoc") || ha(rt.host.doc, n, "src") == "" {

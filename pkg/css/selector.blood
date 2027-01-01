@@ -64,6 +64,8 @@ priv struct Compound {
     foreign_tag: str = ""
     ns: str = "*"
     universal: bool = false
+    /// Pre-resolved `base.atom.*` for `tag` when known, avoiding string comparison at match time.
+    tag_atom: base.Atom = base.NO_ATOM
     id: str = ""
     classes: Vec<str> = []
     attrs: Vec<Attribute> = []
@@ -79,6 +81,179 @@ priv struct Attribute {
     val: str = ""
     fold: bool = false
     explicit: bool = false
+    /// Pre-resolved `base.atom.*` for `name` when known, avoiding `d.atoms.find` at match time.
+    atom: base.Atom = base.NO_ATOM
+}
+
+/// Maps common HTML/SVG tag and attribute names to their fixed `base.atom.*` ids at parse time.
+priv fn known_atom(name: str) -> base.Atom {
+    match name {
+        // Common HTML & SVG tags
+        "html" => base.atom.HTML
+        "head" => base.atom.HEAD
+        "body" => base.atom.BODY
+        "div" => base.atom.DIV
+        "span" => base.atom.SPAN
+        "p" => base.atom.P
+        "a" => base.atom.A
+        "ul" => base.atom.UL
+        "ol" => base.atom.OL
+        "li" => base.atom.LI
+        "dl" => base.atom.DL
+        "dt" => base.atom.DT
+        "dd" => base.atom.DD
+        "h1" => base.atom.H1
+        "h2" => base.atom.H2
+        "h3" => base.atom.H3
+        "h4" => base.atom.H4
+        "h5" => base.atom.H5
+        "h6" => base.atom.H6
+        "section" => base.atom.SECTION
+        "article" => base.atom.ARTICLE
+        "nav" => base.atom.NAV
+        "aside" => base.atom.ASIDE
+        "main" => base.atom.MAIN
+        "header" => base.atom.HEADER
+        "footer" => base.atom.FOOTER
+        "table" => base.atom.TABLE
+        "thead" => base.atom.THEAD
+        "tbody" => base.atom.TBODY
+        "tfoot" => base.atom.TFOOT
+        "tr" => base.atom.TR
+        "td" => base.atom.TD
+        "th" => base.atom.TH
+        "colgroup" => base.atom.COLGROUP
+        "col" => base.atom.COL
+        "caption" => base.atom.CAPTION
+        "form" => base.atom.FORM
+        "input" => base.atom.INPUT
+        "button" => base.atom.BUTTON
+        "select" => base.atom.SELECT
+        "option" => base.atom.OPTION
+        "optgroup" => base.atom.OPTGROUP
+        "textarea" => base.atom.TEXTAREA
+        "label" => base.atom.LABEL
+        "fieldset" => base.atom.FIELDSET
+        "legend" => base.atom.LEGEND
+        "img" => base.atom.IMG
+        "picture" => base.atom.PICTURE
+        "svg" => base.atom.SVG
+        "path" => base.atom.PATH
+        "pre" => base.atom.PRE
+        "code" => base.atom.CODE
+        "blockquote" => base.atom.BLOCKQUOTE
+        "figure" => base.atom.FIGURE
+        "figcaption" => base.atom.FIGCAPTION
+        "strong" => base.atom.STRONG
+        "em" => base.atom.EM
+        "b" => base.atom.B
+        "i" => base.atom.I
+        "u" => base.atom.U
+        "s" => base.atom.S
+        "small" => base.atom.SMALL
+        "sub" => base.atom.SUB
+        "sup" => base.atom.SUP
+        "hr" => base.atom.HR
+        "br" => base.atom.BR
+        "iframe" => base.atom.IFRAME
+        "video" => base.atom.VIDEO
+        "audio" => base.atom.AUDIO
+        "canvas" => base.atom.CANVAS
+        "details" => base.atom.DETAILS
+        "summary" => base.atom.SUMMARY
+        "dialog" => base.atom.DIALOG
+        "slot" => base.atom.SLOT
+        "script" => base.atom.SCRIPT
+        "style" => base.atom.STYLE
+        "link" => base.atom.LINK
+        "meta" => base.atom.META
+        "title" => base.atom.TITLE
+        "menu" => base.atom.MENU
+        "bdi" => base.atom.BDI
+        "bdo" => base.atom.BDO
+        "abbr" => base.atom.ABBR
+        "mark" => base.atom.MARK
+        "q" => base.atom.Q
+        "time" => base.atom.TIME
+        "progress" => base.atom.PROGRESS
+        "meter" => base.atom.METER
+        "frameset" => base.atom.FRAMESET
+        "frame" => base.atom.FRAME
+        // Common attributes
+        "id" => base.atom.ID
+        "class" => base.atom.CLASS
+        "href" => base.atom.HREF
+        "src" => base.atom.SRC
+        "alt" => base.atom.ALT
+        "name" => base.atom.NAME
+        "value" => base.atom.VALUE
+        "type" => base.atom.TYPE
+        "rel" => base.atom.REL
+        "content" => base.atom.CONTENT
+        "width" => base.atom.WIDTH
+        "height" => base.atom.HEIGHT
+        "lang" => base.atom.LANG
+        "dir" => base.atom.DIR
+        "hidden" => base.atom.HIDDEN
+        "disabled" => base.atom.DISABLED
+        "checked" => base.atom.CHECKED
+        "selected" => base.atom.SELECTED
+        "readonly" => base.atom.READONLY
+        "required" => base.atom.REQUIRED
+        "multiple" => base.atom.MULTIPLE
+        "open" => base.atom.OPEN
+        "placeholder" => base.atom.PLACEHOLDER
+        "role" => base.atom.ROLE
+        "tabindex" => base.atom.TABINDEX
+        "target" => base.atom.TARGET
+        "for" => base.atom.FOR
+        "size" => base.atom.SIZE
+        "sizes" => base.atom.SIZES
+        "align" => base.atom.ALIGN
+        "valign" => base.atom.VALIGN
+        "border" => base.atom.BORDER
+        "frameborder" => base.atom.FRAMEBORDER
+        "controls" => base.atom.CONTROLS
+        "part" => base.atom.PART
+        "aria-label" => base.atom.ARIA_LABEL
+        "aria-hidden" => base.atom.ARIA_HIDDEN
+        "aria-expanded" => base.atom.ARIA_EXPANDED
+        "aria-labelledby" => base.atom.ARIA_LABELLEDBY
+        "contenteditable" => base.atom.CONTENTEDITABLE
+        "draggable" => base.atom.DRAGGABLE
+        "scope" => base.atom.SCOPE
+        _ => base.NO_ATOM
+    }
+}
+
+priv fn sel_tok_starts_lower(s: Src, i: u32, low: str) -> bool {
+    let t = s.toks[i]
+    if t.esc { return starts_lower(unescape(s.text, t.from.to_u64(), t.to.to_u64()), low) }
+    let b: [u8] = s.text
+    starts_lower(b[t.from..t.to], low)
+}
+
+priv fn sel_tok_lower(s: Src, i: u32) -> str {
+    let t = s.toks[i]
+    if t.esc && !(t.kind is .Dim) {
+        let raw = unescape(s.text, t.from.to_u64(), t.to.to_u64())
+        return if has_upper(raw) { to_lower(raw) } else { move raw }
+    }
+    let b: [u8] = s.text
+    let slice = b[t.from..t.to]
+    if has_upper(slice) { to_lower(slice) } else { base.own(s.text[t.from..t.to]) }
+}
+
+priv fn html_fold_attr(name: str) -> bool {
+    match name {
+        "accept" | "accept-charset" | "align" | "alink" | "axis" | "bgcolor" | "charset" | "checked" | "clear" |
+        "codetype" | "color" | "compact" | "declare" | "defer" | "dir" | "direction" | "disabled" | "enctype" |
+        "face" | "frame" | "hreflang" | "http-equiv" | "lang" | "language" | "link" | "media" | "method" |
+        "multiple" | "nohref" | "noresize" | "noshade" | "nowrap" | "readonly" | "rel" | "rev" | "rules" |
+        "scope" | "scrolling" | "selected" | "shape" | "target" | "text" | "type" | "valign" | "valuetype" |
+        "vlink" => true
+        _ => false
+    }
 }
 priv struct TestSel {
     k: u16
@@ -137,10 +312,13 @@ priv fn attr_sel(s: Src, start: u32, end: u32) -> Option<Attribute> {
         i += 2
     } else if i < end && is_delim(s,i,'|') { i += 1 }
     if i >= end || !(s.toks[i].kind is .Ident) { return .None }
-    let original = tok_text(s, i)
-    let a = Attribute { name: to_lower(original), any_ns }
+    let aname = sel_tok_lower(s, i)
+    let a = Attribute { atom: known_atom(aname), name: move aname, any_ns }
     // The namespace of a declared prefix isn't compared, so its names don't get any more matches here.
-    if !prefixed && original != a.name { a.written = move original }
+    if !prefixed {
+        let original = tok_text(s, i)
+        if original != a.name { a.written = move original }
+    }
     i += 1
     skip_ws(s, mut i, end)
     if i == end { return .Some(move a) }
@@ -151,7 +329,7 @@ priv fn attr_sel(s: Src, start: u32, end: u32) -> Option<Attribute> {
     skip_ws(s, mut i, end)
     if i >= end || !(s.toks[i].kind is .Ident | .Str) { return .None }
     a.val = tok_text(s, i)
-    a.fold = word_in("accept accept-charset align alink axis bgcolor charset checked clear codetype color compact declare defer dir direction disabled enctype face frame hreflang http-equiv lang language link media method multiple nohref noresize noshade nowrap readonly rel rev rules scope scrolling selected shape target text type valign valuetype vlink",a.name)
+    a.fold = html_fold_attr(a.name)
     i += 1
     skip_ws(s, mut i, end)
     if i < end && s.toks[i].kind is .Ident && tok_kw(s, i) is kw.I | kw.S {
@@ -205,7 +383,7 @@ priv fn pseudo_sel(s: Src, mut i: u32, end: u32, d: u32, mut c: Compound, mut se
     if (double || k is kw.BEFORE | kw.AFTER | kw.FIRST_LINE | kw.FIRST_LETTER) && !(k is kw.SLOTTED | kw.PART) {
         if func || !(sel.pseudo is .None) { return .None }
         sel.pseudo = match k {
-            _ if k == 0 && to_lower(tok_text(s, start - 1)) == "-webkit-scrollbar" => .Scrollbar
+            _ if k == 0 && tok_is(s, start - 1, "-webkit-scrollbar") => .Scrollbar
             kw.BEFORE => .Before
             kw.AFTER => .After
             kw.FIRST_LINE => .FirstLine
@@ -217,7 +395,7 @@ priv fn pseudo_sel(s: Src, mut i: u32, end: u32, d: u32, mut c: Compound, mut se
             kw.BACKDROP => .Backdrop
             kw.FILE_SELECTOR_BUTTON | kw.WEBKIT_FILE_UPLOAD_BUTTON => .FileSelectorButton
             // Any other name with this prefix is valid, so that the rest of a list counts, and matches nothing.
-            _ if to_lower(tok_text(s, start - 1)).starts_with("-webkit-") && k != kw.WEBKIT_AUTOFILL => .Vendor
+            _ if k != kw.WEBKIT_AUTOFILL && sel_tok_starts_lower(s, start - 1, "-webkit-") => .Vendor
             _ => return .None
         }
         sel.spec += 1
@@ -225,13 +403,13 @@ priv fn pseudo_sel(s: Src, mut i: u32, end: u32, d: u32, mut c: Compound, mut se
     }
     if sel.pseudo is .Vendor | .Scrollbar {
         // States of a part that isn't drawn on its own here, such as a scroll bar's.
-        if double || func || !word_in("horizontal vertical start end increment decrement single-button double-button no-button corner-present window-inactive hover active focus enabled disabled", to_lower(tok_text(s, start - 1))) { return .None }
+        if double || func || !word_in("horizontal vertical start end increment decrement single-button double-button no-button corner-present window-inactive hover active focus enabled disabled", sel_tok_lower(s, start - 1)) { return .None }
         sel.pseudo = .Vendor
         return .Some(true)
     }
     if !func {
-        let name = to_lower(tok_text(s, start - 1))
-        if name == "-webkit-any-link" { k = kw.ANY_LINK } else if name == "-webkit-full-screen" { k = kw.FULLSCREEN }
+        if k == 0 && tok_is(s, start - 1, "-webkit-any-link") { k = kw.ANY_LINK }
+        else if k == kw.WEBKIT_FULL_SCREEN { k = kw.FULLSCREEN }
     }
     let t = TestSel { k, sub: SelectorList {} }
     let score: u32 = 256
@@ -260,7 +438,7 @@ priv fn pseudo_sel(s: Src, mut i: u32, end: u32, d: u32, mut c: Compound, mut se
                 loop {
                     skip_ws(s,mut j,stop)
                     if j >= stop || !(s.toks[j].kind is .Ident | .Str) { return .None }
-                    t.ranges.push(to_lower(tok_text(s,j)))
+                    t.ranges.push(sel_tok_lower(s,j))
                     j += 1
                     skip_ws(s,mut j,stop)
                     if j == stop { break }
@@ -271,7 +449,7 @@ priv fn pseudo_sel(s: Src, mut i: u32, end: u32, d: u32, mut c: Compound, mut se
                 let j = start
                 skip_ws(s,mut j,stop)
                 if j >= stop || !(s.toks[j].kind is .Ident) || j + 1 != end_trim(s,j,stop) { return .None }
-                t.arg = to_lower(tok_text(s,j))
+                t.arg = sel_tok_lower(s,j)
             }
             kw.PART => {
                 if crosses(c,kw.PART) || crosses(c,kw.SLOTTED) { return .None }
@@ -309,7 +487,7 @@ priv fn pseudo_sel(s: Src, mut i: u32, end: u32, d: u32, mut c: Compound, mut se
     if k is kw.HAS | kw.NTH_CHILD | kw.NTH_LAST_CHILD | kw.SLOTTED | kw.PART { sel.inline_deps |= 2 }
     if k == kw.SCOPE { sel.anchored = true }
     sel.spec += score
-    if c.tests.is_empty() && i == end { c.tests.reserve(1) }
+    if c.tests.is_empty() && (i >= end || !(s.toks[i].kind is .Colon)) { c.tests.reserve(1) }
     c.tests.push(move t)
     .Some(true)
 }
@@ -346,9 +524,25 @@ priv fn complex_sel(s: Src, start: u32, end: u32, d: u32, relative: bool) -> Opt
         } else if !s.prefixes.is_empty() { c.ns = namespace_name(s,"")? }
         if qualified && (i >= end || (!(s.toks[i].kind is .Ident) && !is_delim(s,i,'*'))) { return .None }
         if i < end && s.toks[i].kind is .Ident {
-            let original = tok_text(s,i)
-            c.tag = to_lower(original)
-            if original != c.tag { c.foreign_tag = move original }
+            let t = s.toks[i]
+            if !t.esc {
+                let b: [u8] = s.text
+                if has_upper(b[t.from..t.to]) {
+                    c.foreign_tag = base.own(s.text[t.from..t.to])
+                    c.tag = to_lower(b[t.from..t.to])
+                } else {
+                    c.tag = base.own(s.text[t.from..t.to])
+                }
+            } else {
+                let original = tok_text(s,i)
+                if has_upper(original) {
+                    c.tag = to_lower(original)
+                    c.foreign_tag = move original
+                } else {
+                    c.tag = move original
+                }
+            }
+            c.tag_atom = known_atom(c.tag)
             sel.spec += 1
             i += 1
         } else if i < end && is_delim(s, i, '*') { c.universal = true; i += 1 }
@@ -370,7 +564,7 @@ priv fn complex_sel(s: Src, start: u32, end: u32, d: u32, relative: bool) -> Opt
                 .Delim if is_delim(s, i, '.') => {
                     i += 1
                     if i >= end || !(s.toks[i].kind is .Ident) { return .None }
-                    if i+1 == end && c.classes.is_empty() { c.classes.reserve(1) }
+                    if c.classes.is_empty() && (i + 1 >= end || !is_delim(s, i + 1, '.')) { c.classes.reserve(1) }
                     c.classes.push(tok_text(s, i))
                     sel.spec += 256
                     i += 1
@@ -382,6 +576,7 @@ priv fn complex_sel(s: Src, start: u32, end: u32, d: u32, relative: bool) -> Opt
                     if !shut && z != end_of(s) { return .None }
                     let attr = attr_sel(s, i + 1, if shut { z - 1 } else { z })?
                     if attr.name == "style" { sel.inline_deps |= 1 }
+                    if c.attrs.is_empty() && (z >= end || !(s.toks[z].kind is .LBrk)) { c.attrs.reserve(1) }
                     c.attrs.push(move attr)
                     i = z
                     sel.spec += 256

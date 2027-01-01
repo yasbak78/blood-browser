@@ -86,8 +86,8 @@ priv fn control_pattern(pattern: str, values: [str]) -> bool {
 
 priv fn pattern_key(pattern: str, value: str, items: u64) -> u64 { std.bytes.load_u64_le(std.hash.blake3("$items ${pattern.len()} $pattern$value"), 0) }
 priv fn pattern_missed(h: Host, n: base.NodeId, pattern: str, value: str, items: [str]) -> bool {
-    if h.html_api.fields.get_view(html_key(h, n)) is .Some(i) && h.html_api.data[i.to_owned()].pattern == pattern_key(pattern, value, items.len()) {
-        return h.html_api.data[i.to_owned()].pattern_miss
+    if h.html_api.fields.get_view(html_key(h, n)) is .Some(i) && h.html_api.data[i].pattern == pattern_key(pattern, value, items.len()) {
+        return h.html_api.data[i].pattern_miss
     }
     control_pattern(pattern, items)
 }
@@ -113,11 +113,11 @@ priv fn validation_flags(h: Host, n: base.NodeId) -> u32 { flags_given(h, n, val
 priv fn flags_given(h: Host, n: base.NodeId, missing: bool) -> u32 {
     let bits: u32 = 0
     if h.html_api.fields.get_view(html_key(h, n)) is .Some(i) {
-        if h.html_api.data[i.to_owned()].attached { return h.html_api.data[i.to_owned()].validity_bits }
-        if !h.html_api.data[i.to_owned()].error.is_empty() { bits |= CUSTOM_ERROR }
+        if h.html_api.data[i].attached { return h.html_api.data[i].validity_bits }
+        if !h.html_api.data[i].error.is_empty() { bits |= CUSTOM_ERROR }
     }
     if missing { bits |= MISSING_VALUE }
-    if h.html_api.fields.get_view(html_key(h, n)) is .Some(i) && h.html_api.data[i.to_owned()].user_edited {
+    if h.html_api.fields.get_view(html_key(h, n)) is .Some(i) && h.html_api.data[i].user_edited {
         if !h.doc.is_element(n, base.atom.INPUT) || input_type(h.doc, n) != "number" {
             let length = html_units(field_text(h, n))
             let max = web.bind.integer(ha(h.doc, n, "maxlength")) ?? -1
@@ -125,7 +125,7 @@ priv fn flags_given(h: Host, n: base.NodeId, missing: bool) -> u32 {
             if max >= 0 && length > max.to_u32() { bits |= TOO_LONG }
             if min > 0 && length != 0 && length < min.to_u32() { bits |= TOO_SHORT }
         }
-        if h.html_api.data[i.to_owned()].bad_input { bits |= BAD_INPUT }
+        if h.html_api.data[i].bad_input { bits |= BAD_INPUT }
     }
     if !h.doc.is_element(n, base.atom.INPUT) { return bits }
     let t = input_type(h.doc, n)
@@ -182,7 +182,7 @@ priv fn validation_text(rt: js.Runtime, n: base.NodeId) -> str {
     let bits = validation_flags(rt.host, n)
     if bits == 0 { return "" }
     if (bits & CUSTOM_ERROR != 0 || html_custom_control(rt.host.doc, n)) && rt.host.html_api.fields.get_view(html_key(rt.host, n)) is .Some(i) {
-        return rt.host.html_api.data[i.to_owned()].error.clone()
+        return rt.host.html_api.data[i].error.clone()
     }
     if bits & MISSING_VALUE != 0 { return "Please fill out this field." }
     if bits & BAD_TYPE != 0 { return "Please enter a valid value." }

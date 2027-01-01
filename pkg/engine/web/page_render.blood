@@ -636,7 +636,7 @@ pub fn Host.prepare_pictures(mut h: Host, clip: base.Rect) {
     let density: Map<u32,f32> = Map.new()
     h.view.images.for_each { node, use =>
         if h.pictures.by_url.get_view(h.images[use.ix].name()) is .Some(at) {
-            shown.push((node, at.to_owned()))
+            shown.push((node, at))
             if use.density != 1.0 { density.insert(node,use.density) }
         }
     }

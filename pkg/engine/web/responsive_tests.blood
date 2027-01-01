@@ -39,7 +39,7 @@ test "changing a picture source reselects its following image" {
     let rt = js.Runtime.new()?
     defer rt.close()
     rt.host.o.visuals = true
-    let d = html.parse("<picture><source srcset='next.png'><img src='plain.png'></picture>",html.Options {})
+    let d = html5.parse("<picture><source srcset='next.png'><img src='plain.png'></picture>",html5.Options {})
     d.url = "https://example.test/"
     rt.host.doc = move d
     let s = rt.host.doc.find(rt.host.doc.root,base.atom.SOURCE)

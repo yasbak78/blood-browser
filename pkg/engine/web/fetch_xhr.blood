@@ -138,7 +138,7 @@ priv fn xhr_xml_space(bytes: [u8], at: u64) -> u64 {
 }
 
 /// An encoding hint must be part of the opening XML declaration, not a
-/// later processing instruction. Leave BOM handling to html.decode.
+/// later processing instruction. Leave BOM handling to html5.decode.
 priv fn xhr_xml_encoding(bytes: [u8]) -> str {
     if !std.bytes.starts_with(bytes,"<?xml") { return "utf-8" }
     let i: u64 = 5
@@ -182,12 +182,12 @@ priv fn xhr_text(x: XMLHttpRequest) -> str {
     // response encoding. An explicit unknown label blocks that fallback.
     let response = fetch_mime(x.fields) ?? "text/xml"
     let label = mime_param(x.mime,"charset") ?? mime_param(response,"charset") ?? ""
-    if html.encoding_name(label) is .Some(name) { return html.decode(x.data,name) }
+    if html5.encoding_name(label) is .Some(name) { return html5.decode(x.data,name) }
     let mime = if x.mime.is_empty() { response.clone() } else { x.mime.clone() }
     if x.kind is .Empty | .Document && is_xml_type(mime_essence(mime)) {
-        return html.decode(x.data,xhr_xml_encoding(x.data))
+        return html5.decode(x.data,xhr_xml_encoding(x.data))
     }
-    html.decode(x.data,"utf-8")
+    html5.decode(x.data,"utf-8")
 }
 pub fn XMLHttpRequest_response_text(mut rt: js.Runtime, this: Handle) -> str fails { js.Throw } {
     if !(XMLHttpRequest_response_type(rt,this) is .Empty | .Text) { let why = "The value is only accessible if the object's 'responseType' is '' or 'text' (was '${XMLHttpRequest_response_type(rt,this).text()}')."; fail dom_error(mut rt, "InvalidStateError", why) }
@@ -203,7 +203,7 @@ pub fn XMLHttpRequest_response_xml(mut rt: js.Runtime, this: Handle) -> js.Value
     let s = xhr_text(rt.host.slots.xml_http_request.at[this.ix])
     let result = js.NULL
     // XML that is not well-formed gives no document, unlike with DOMParser.
-    if mime == "text/html" || (try html.parse_xml_checked(s)).is_ok() {
+    if mime == "text/html" || (try html5.parse_xml_checked(s)).is_ok() {
         let kind = DOMParserSupportedType.parse(mime) ?? .ApplicationXml
         let doc = DOMParser_parse_from_string(mut rt,NO_HANDLE,s,kind)
         // Its links are relative to where it came from.
@@ -384,7 +384,7 @@ pub fn XMLHttpRequest_send(mut rt: js.Runtime, this: Handle, data: js.Value) fai
             utf8 = true
             let node = doc.as_node()
             if rt.host.doc.is_html(node) {
-                (std.bytes.of_str(html.serialize(rt.host.doc,node,false)),"text/html;charset=UTF-8")
+                (std.bytes.of_str(html5.serialize(rt.host.doc,node,false)),"text/html;charset=UTF-8")
             } else {
                 (std.bytes.of_str(xml_markup(rt.host.doc,node,false)),"application/xml;charset=UTF-8")
             }

@@ -1,6 +1,6 @@
 # Incremental layout gates
 
-Use Node 24, Blood 0.0.21, and the lab's local fixtures. Build the apps once
+Use Node 24, Blood 0.0.28, and the lab's local fixtures. Build the apps once
 with `timeout 700 tests/corpus/apps/build.sh`. From the repo root:
 
 ```sh

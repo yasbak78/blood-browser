@@ -28,7 +28,7 @@ priv fn plain_name(b: [u8]) -> bool {
 
 /// The place in `compiled` of a parsed selector.
 priv fn compile(mut rt: js.Runtime, text: str) -> u32 fails { js.Throw } {
-    if rt.host.dom.selectors.get_view(text) is .Some(i) { return i.to_owned() }
+    if rt.host.dom.selectors.get_view(text) is .Some(i) { return i }
     let s = text.trim()
     let c = Compiled { simple: .No, atom: base.NO_ATOM, list: css.SelectorList.empty() }
     if s == "*" {

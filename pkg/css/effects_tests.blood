@@ -89,7 +89,7 @@ test "background clipping lists and immediate slash grammar" {
 }
 
 test "none for a single transform property, written out or as the initial value, moves nothing" {
-    let d = html.parse(std.bytes.of_str("<p id=a style='translate:none'><p id=b style='rotate:none;scale:none'><p id=c style='all:initial'><p id=d style='translate:0px'>"), html.Options {})
+    let d = html5.parse(std.bytes.of_str("<p id=a style='translate:none'><p id=b style='rotate:none;scale:none'><p id=c style='all:initial'><p id=d style='translate:0px'>"), html5.Options {})
     let e = Engine.new(Media {})
     let st = e.style_all(mut d)
     let n: Vec<u64> = []

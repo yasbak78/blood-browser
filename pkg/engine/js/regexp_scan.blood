@@ -43,6 +43,39 @@ priv fn in_wide(r: Regex, class: u32, c: u32) -> bool {
     ((lo - w.from.to_u64()) & 1) == 1
 }
 
+@inline(never)
+@overflow(wrap)
+priv fn run_u8_long(r: Regex, class: u32, xs: [u8], from: u64, end: u64, b: [u64]) -> u64 {
+    let i: u64 = from
+    if i + 32 <= end {
+        let t: u64 = class.to_u64() * 64
+        let low: simd<u8, 32> = std.simd.u8x32.load_slice(r.shuffle, t)
+        let high: simd<u8, 32> = std.simd.u8x32.load_slice(r.shuffle, t + 32)
+        let bit: simd<u8, 32> = std.simd.u8x32.from_array([
+            1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128
+            1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128
+        ])
+        let nibble: simd<u8, 32> = std.simd.u8x32.splat(15)
+        let half: simd<u8, 32> = std.simd.u8x32.splat(128)
+        let zero: simd<u8, 32> = std.simd.u8x32.splat(0)
+        while i + 32 <= end {
+            let v: simd<u8, 32> = std.simd.u8x32.load_slice(xs, i)
+            let lo: simd<u8, 32> = v & nibble
+            let rows: simd<u8, 32> = std.simd.u8x32.select(v < half, std.simd.u8x32.swizzle(low, lo), std.simd.u8x32.swizzle(high, lo))
+            let hit: simd<u8, 32> = rows & std.simd.u8x32.swizzle(bit, (v >> std.simd.u8x32.splat(4)) & nibble)
+            let miss: u32 = (hit == zero).bitmask()
+            if miss != 0 { return i + miss.trailing_zeros().to_u64() }
+            i += 32
+        }
+    }
+    let tail: [u8] = xs[i..end]
+    for k in 0..tail.len() {
+        let c: u8 = tail[k]
+        if ((b[(c >> 6).to_u64()] >> (c & 63).to_u64()) & 1) == 0 { return i + k }
+    }
+    end
+}
+
 impl Unit for u8 {
     @inline
     fn at(xs: [u8], i: u64) -> u32 { xs[i].to_u32() }
@@ -50,46 +83,24 @@ impl Unit for u8 {
     @inline
     fn pairs() -> bool { false }
 
+    @inline
     @overflow(wrap)
     fn run(r: Regex, class: u32, xs: [u8], from: u64, to: u64) -> u64 {
         let end: u64 = if to < xs.len() { to } else { xs.len() }
-        let i: u64 = from
+        if from >= end { return from }
         let bits: [u64] = r.bits
         let row: u64 = class.to_u64() * 4
         if row + 4 > bits.len() { return from }
-        let near: u64 = if end - i > 8 && i < end { i + 8 } else { end }
-        while i < near {
-            let c: u8 = xs[i]
-            if ((bits[row + (c >> 6).to_u64()] >> (c & 63).to_u64()) & 1) == 0 { return i }
-            i += 1
+        let b: [u64] = bits[row..row + 4]
+        let slice: [u8] = xs[from..end]
+        let m: u64 = slice.len()
+        let near: u64 = if m > 8 { 8 } else { m }
+        for k in 0..near {
+            let c: u8 = slice[k]
+            if ((b[(c >> 6).to_u64()] >> (c & 63).to_u64()) & 1) == 0 { return from + k }
         }
-        if i + 32 <= end {
-            let t: u64 = class.to_u64() * 64
-            let low: simd<u8, 32> = std.simd.u8x32.load_slice(r.shuffle, t)
-            let high: simd<u8, 32> = std.simd.u8x32.load_slice(r.shuffle, t + 32)
-            let bit: simd<u8, 32> = std.simd.u8x32.from_array([
-                1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128
-                1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128
-            ])
-            let nibble: simd<u8, 32> = std.simd.u8x32.splat(15)
-            let half: simd<u8, 32> = std.simd.u8x32.splat(128)
-            let zero: simd<u8, 32> = std.simd.u8x32.splat(0)
-            while i + 32 <= end {
-                let v: simd<u8, 32> = std.simd.u8x32.load_slice(xs, i)
-                let lo: simd<u8, 32> = v & nibble
-                let rows: simd<u8, 32> = std.simd.u8x32.select(v < half, std.simd.u8x32.swizzle(low, lo), std.simd.u8x32.swizzle(high, lo))
-                let hit: simd<u8, 32> = rows & std.simd.u8x32.swizzle(bit, (v >> std.simd.u8x32.splat(4)) & nibble)
-                let miss: u32 = (hit == zero).bitmask()
-                if miss != 0 { return i + miss.trailing_zeros().to_u64() }
-                i += 32
-            }
-        }
-        while i < end {
-            let c: u8 = xs[i]
-            if ((bits[row + (c >> 6).to_u64()] >> (c & 63).to_u64()) & 1) == 0 { return i }
-            i += 1
-        }
-        i
+        if near == m { return end }
+        run_u8_long(r, class, xs, from + near, end, b)
     }
 
     @overflow(wrap)

@@ -12,7 +12,7 @@ function build() {
   for (const p of ['dom','base','css']) cpSync(resolve(here,'../..',p),join(tmp,p),{recursive:true})
   mkdirSync(join(tmp,'probe'))
   cpSync(join(here,'probe.txt'),join(tmp,'probe/main.blood'))
-  writeFileSync(join(tmp,'workspace.blood'),'Workspace { members: ["base","dom","css","probe"], toolchain: "0.0.21" }')
+  writeFileSync(join(tmp,'workspace.blood'),'Workspace { members: ["base","dom","css","probe"], toolchain: "0.0.28" }')
   writeFileSync(join(tmp,'probe/package.blood'),'Package { name: "probe", entry: "probe.main", deps: [Dep {name:"base"},Dep {name:"dom"},Dep {name:"css"}] }')
   execFileSync('blood',['build','probe.main','-o',binary],{cwd:tmp,stdio:'inherit',timeout:180000})
 }

@@ -50,7 +50,7 @@ priv fn codec_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
         let proto = rt.proto_from_new_target(P_OBJECT)?
         if id == 0 { return rt.new_state_object(proto, TEXT_ENCODER, []) }
         let label = if arg.is_undefined() { "utf-8" } else { rt.to_text(arg)? }
-        let .Some(canonical) = html.encoding_name(label) else { fail rt.range_error("Unknown encoding") }
+        let .Some(canonical) = html5.encoding_name(label) else { fail rt.range_error("Unknown encoding") }
         if canonical == "replacement" { fail rt.range_error("Unknown encoding") }
         let name = rt.str(std.text.ascii_lower_str(canonical))
         let fatal = codec_option(mut rt, opts, "fatal")?
@@ -130,7 +130,7 @@ priv fn decode_chunk(mut rt: Runtime, o: Value, input: Value, stream: bool) -> V
         // overriding the explicitly selected legacy encoding.
         let prefixed: Vec<u8> = [32]
         prefixed.push_bytes(bytes)
-        let text = html.decode(prefixed, label)
+        let text = html5.decode(prefixed, label)
         if fatal && text.contains("�") { fail rt.type_error("Malformed input") }
         return rt.str(text[1..])
     }

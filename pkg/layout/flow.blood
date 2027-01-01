@@ -231,20 +231,84 @@ pub fn Ctx.settle(mut c: Ctx, b: u32, bx: f32, top: f32) {
     if c.has(b, W_INLINE) {
         let from = c.t.boxes[b].lines_from
         let to = c.t.boxes[b].lines_to
+        let q = c.ifcs[c.w[b].ifc]
+        let shift = bx != 0.0 || top != 0.0
+        if !q.has_boxes && q.to - q.from == 1 {
+            let x = c.items[q.from].box
+            c.t.boxes[x].origin = b
+            if c.t.boxes[x].kind is .Text && from < to {
+                let first_line = c.t.lines[from]
+                if from + 1 == to && first_line.to == first_line.from + 1 && c.t.frags[first_line.from].box == x {
+                    if shift {
+                        c.t.lines[from].x -= bx
+                        c.t.lines[from].y -= top
+                        c.t.frags[first_line.from].x -= bx
+                        c.t.frags[first_line.from].y -= top
+                    }
+                    let l = c.t.lines[from]
+                    let f = c.t.frags[l.from]
+                    c.t.boxes[x].x = f.x
+                    c.t.boxes[x].y = f.y
+                    c.t.boxes[x].w = f.w
+                    c.t.boxes[x].h = f.h
+                    c.t.boxes[b].baseline = l.y + l.baseline
+                    c.t.boxes[b].last_baseline = l.y + l.baseline
+                    return
+                }
+                let ok = true
+                let bounds = base.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+                let has_b = false
+                for i in from..to {
+                    if shift {
+                        c.t.lines[i].x -= bx
+                        c.t.lines[i].y -= top
+                    }
+                    let l = c.t.lines[i]
+                    for j in l.from..l.to {
+                        if shift {
+                            c.t.frags[j].x -= bx
+                            c.t.frags[j].y -= top
+                        }
+                        let f = c.t.frags[j]
+                        if f.box == x {
+                            let r = base.Rect { x: f.x, y: f.y, w: f.w, h: f.h }
+                            bounds = if has_b { r.union(bounds) } else { r }
+                            has_b = true
+                        } else { ok = false }
+                    }
+                    if first.is_nan() { first = l.y + l.baseline }
+                    last = l.y + l.baseline
+                }
+                if ok && has_b {
+                    c.t.boxes[x].x = bounds.x
+                    c.t.boxes[x].y = bounds.y
+                    c.t.boxes[x].w = bounds.w
+                    c.t.boxes[x].h = bounds.h
+                } else {
+                    c.inline_bounds(b)
+                }
+                c.t.boxes[b].baseline = first
+                c.t.boxes[b].last_baseline = last
+                return
+            }
+        }
         for i in from..to {
-            c.t.lines[i].x -= bx
-            c.t.lines[i].y -= top
+            if shift {
+                c.t.lines[i].x -= bx
+                c.t.lines[i].y -= top
+            }
             let l = c.t.lines[i]
-            for j in l.from..l.to {
-                c.t.frags[j].x -= bx
-                c.t.frags[j].y -= top
+            if shift {
+                for j in l.from..l.to {
+                    c.t.frags[j].x -= bx
+                    c.t.frags[j].y -= top
+                }
             }
             if first.is_nan() { first = l.y + l.baseline }
             last = l.y + l.baseline
             last_line = 0.0
         }
         c.inline_bounds(b)
-        let q = c.ifcs[c.w[b].ifc]
         if q.has_boxes {
             for i in q.from..q.to {
                 let it = c.items[i]

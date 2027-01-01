@@ -8,7 +8,7 @@ priv const HELPERS: str = "function J(...a) { let s = ''; for (let i = 0; i < a.
 priv fn in_page(markup: str, source: str) -> str fails { std.sys.IoError } {
     let rt = js.Runtime.new()?
     defer rt.close()
-    rt.host.doc = html.parse_text("<!DOCTYPE html><html><head></head><body>$markup</body></html>", html.Options {})
+    rt.host.doc = html5.parse_text("<!DOCTYPE html><html><head></head><body>$markup</body></html>", html5.Options {})
     rt.host.doc.url = "https://example.test/dir/page"
     install_bindings(mut rt, false)
     let doc = wrap_node(mut rt, dom.PAGE)

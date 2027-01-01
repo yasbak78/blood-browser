@@ -74,11 +74,78 @@ priv fn binding(vars:Bindings, name:str) -> Option<view str> from { vars } {
     lookup_var(vars.st,vars.source,vars.base,name)
 }
 
+@overflow(wrap)
+priv fn var_hash_str(s: str) -> u64 {
+    let h: u64 = 14695981039346656037
+    let b: [u8] = s
+    for i in 0..b.len() { h = (h ^ b[i].to_u64()) * 1099511628211 }
+    h
+}
+
+/// Fast path for a bare `var(--ident)` with no fallback, escapes or
+/// surrounding tokens. Returns the trimmed `--ident` view when valid.
+priv fn simple_var_name(text: str) -> Option<view str> {
+    let b: [u8] = text
+    let n = b.len()
+    if n < 8 || (b[0] != 'v' && b[0] != 'V') || b[n - 1] != ')' { return .None }
+    if !eq_lower(text[0..4], "var(") { return .None }
+    let i: u64 = 4
+    let end = n - 1
+    if b[i] != '-' {
+        while i < end && is_ws(b[i]) { i += 1 }
+    }
+    if b[end - 1] == ' ' || b[end - 1] == '\t' || b[end - 1] == '\n' {
+        while end > i && is_ws(b[end - 1]) { end -= 1 }
+    }
+    if end - i < 3 || b[i] != '-' || b[i + 1] != '-' { return .None }
+    for j in i + 2..end {
+        let c = b[j]
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+            return .None
+        }
+    }
+    .Some(text[i..end])
+}
+
 priv fn replace_vars(d: dom.Document, n: base.NodeId, text: str, vars: Bindings, tainted:Set<str>, mut ex: Expansion, depth: u32) -> Option<str> {
     if depth > 32 || text.len() >= ex.left { return .None }
     ex.left -= text.len() + 1
     // Charge the expansion budget above even on this fast path.
     if !may_expand(text) { return .Some(base.own(text)) }
+    if simple_var_name(text) is .Some(name) {
+        if ex.stack.contains(name) {
+            let cycle = false
+            for item in ex.stack {
+                if item == name { cycle = true }
+                if cycle { ex.cycles.insert(item.clone()) }
+            }
+            return .None
+        }
+        if ex.cycles.contains(name) { return .None }
+        let .Some(raw) = binding(vars, name) else { return .None }
+        let count = ex.taint_count
+        if tainted.contains(name) || (!vars.base.contains(name) && inherited_taint(vars.st, vars.source, name)) {
+            ex.taint_count += 1
+        }
+        if !may_expand(raw) {
+            if depth + 1 > 32 || raw.len() >= ex.left { return .None }
+            ex.left -= raw.len() + 1
+            if raw.len() >= ex.left { return .None }
+            ex.left -= raw.len()
+            if depth == 0 && count != ex.taint_count { ex.taint_spans.push((0, raw.len())) }
+            return .Some(base.own(raw))
+        }
+        ex.stack.push(base.own(name))
+        let value = replace_vars(d, n, raw, vars, tainted, mut ex, depth + 1)
+        let size = ex.stack.len()
+        ex.stack.truncate(size - 1)
+        if ex.cycles.contains(name) { return .None }
+        let piece = value?
+        if piece.len() >= ex.left { return .None }
+        ex.left -= piece.len()
+        if depth == 0 && count != ex.taint_count { ex.taint_spans.push((0, piece.len())) }
+        return .Some(move piece)
+    }
     let s = tokenize(text)
     let end = end_of(s)
     let out = ""
@@ -213,6 +280,47 @@ priv fn global_word(v: str) -> bool {
     if v.len() < 5 || v.len() > 40 { return false }
     let t = std.text.trim_view(v)
     eq_lower(t,"inherit") || eq_lower(t,"initial") || eq_lower(t,"unset") || eq_lower(t,"revert") || eq_lower(t,"revert-layer")
+}
+priv fn expand_dynamic(mut cache: VarCache, mut w: Winners, d: dom.Document, n: base.NodeId, decl: Declaration, vars: Bindings, tainted:Set<str>, origin: u8, layer_id: u32, phase: u64, base_url: str, reusable: bool, parsed_key: (u32,bool,u16,u32)) {
+    let ex = Expansion { cycles:Set.new() }
+    let expanded = replace_vars(d,n,decl.value,vars,tainted,mut ex,0)
+    if ex.saw_attr { w.saw_attr = true }
+    if move expanded is .Some(v) {
+        let can_cache = !decl.counting && !ex.saw_attr && ex.taint_spans.is_empty() && v.len() <= 512
+        let key = (decl.id, if can_cache { var_hash_str(v).to_u32() } else { 0u32 })
+        if can_cache && cache.expanded.get_view(key) is .Some(old) && old.value == v {
+            win(mut w, old.fields, origin, layer_id, phase, base_url)
+            if reusable && old.fields.len() <= 32 && cache.parsed.len() < 2048 {
+                cache.parsed.insert(parsed_key, ParsedFields { value:decl.value.clone(), fields:old.fields.clone() })
+            }
+            return
+        }
+        let s = tokenize(v)
+        if ex.taint_spans.is_empty() || !tainted_url(s,ex.taint_spans) {
+            let a: u32 = 0
+            skip_ws(s, mut a, end_of(s))
+            let fields = expand(s, decl.id, a, end_trim(s, a, end_of(s)))
+            if move fields is .Some(items) {
+                win(mut w, items, origin, layer_id, phase, base_url)
+                if can_cache && items.len() <= 32 && cache.expanded.len() < 2048 {
+                    if reusable && cache.parsed.len() < 2048 {
+                        cache.parsed.insert(parsed_key, ParsedFields { value:decl.value.clone(), fields:items.clone() })
+                    }
+                    cache.expanded.insert(key, ParsedFields { value:move v, fields:move items })
+                } else if !ex.saw_attr && reusable && items.len() <= 32 && cache.parsed.len() < 2048 {
+                    cache.parsed.insert(parsed_key, ParsedFields { value:decl.value.clone(), fields:move items })
+                }
+                return
+            }
+        }
+    }
+    // Invalid at computed-value time wins the cascade, but computes as unset.
+    let unset = tokenize("unset")
+    let fields = expand(unset, decl.id, 0, 1) ?? []
+    win(mut w, fields, origin, layer_id, phase, base_url)
+    if !ex.saw_attr && reusable && fields.len() <= 32 && cache.parsed.len() < 2048 {
+        cache.parsed.insert(parsed_key, ParsedFields { value:decl.value.clone(), fields:move fields })
+    }
 }
 priv fn dynamic_fields(d: dom.Document, n: base.NodeId, decl: Declaration, vars: Bindings, tainted:Set<str>, mut saw_attr: bool) -> Vec<Field> {
     let ex = Expansion { cycles:Set.new() }

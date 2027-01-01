@@ -207,7 +207,7 @@ pub fn main() -> u8 {
 }
 
 test "text compares content after loading, not code or templates" {
-    let d = html.parse("<p>hi<b>there</b><script>1</script><noscript>hidden</noscript><template>never</template>", html.Options { scripting: true })
+    let d = html5.parse("<p>hi<b>there</b><script>1</script><noscript>hidden</noscript><template>never</template>", html5.Options { scripting: true })
     assert body_text(d) == "hi there "
 }
 

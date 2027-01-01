@@ -1,0 +1,88 @@
+# One manual Windows x64 build. Starts only by hand, reads the repository, publishes nothing.
+name: windows-manual-build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-manual-build
+  cancel-in-progress: false
+
+jobs:
+  windows-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      OUT: ${{ github.workspace }}/windows-out
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the toolchain
+        shell: bash
+        run: |
+          mkdir -p "$OUT"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld gcc-mingw-w64-x86-64
+          # The compiler needs more memory than this runner has; this adds swap.
+          packaging/ci/provision-compiler-memory.sh
+          version=$(sed -n 's/.*toolchain: "\([^"]*\)".*/\1/p' workspace.blood)
+          installer="$RUNNER_TEMP/blood-install.sh"
+          curl -fsSL --retry 3 -o "$installer" "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
+          echo "29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251  $installer" | sha256sum -c -
+          sh "$installer" --version "$version"
+          echo "$HOME/.blood/bin" >>"$GITHUB_PATH"
+          "$HOME/.blood/bin/blood" --version | grep -F "blood $version "
+          "$HOME/.blood/bin/blood" pkg fetch
+      - name: Check the C helpers
+        shell: bash
+        run: |
+          set -o pipefail
+          failed=0
+          for file in pkg/app/win_*.c pkg/jsjit/kernel.c; do
+            x86_64-w64-mingw32-gcc -O3 -c "$file" -o "$RUNNER_TEMP/helper.o" 2>&1 | tee -a "$OUT/c-helpers.log" || failed=1
+          done
+          exit "$failed"
+      # This checks the code for Linux. The Windows-only code is checked by the next step, which runs even if this fails,
+      # so that one run reports both sets of errors.
+      - name: Type check
+        id: check
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          time blood check app.main --all-errors --no-color 2>&1 | tee "$OUT/check.log"
+      - name: Emit Windows code
+        id: emit
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/win-ir"
+          export BLOOD_QUERY_V2_COLD=1
+          time blood build app.main --emit-ir --target x86_64-pc-windows-msvc --all-errors --no-color \
+            -o "$RUNNER_TEMP/win-ir" 2>&1 | tee "$OUT/emit.log"
+      - name: Compile and link the program
+        shell: bash
+        run: |
+          set -o pipefail
+          exe="$OUT/blood-browser-windows-x64.exe"
+          time JOBS=$(nproc) packaging/windows/build-x64.sh "$RUNNER_TEMP/win-ir" "$exe" 2>&1 | tee "$OUT/link.log"
+          file "$exe"
+          (cd "$OUT" && sha256sum blood-browser-windows-x64.exe | tee blood-browser-windows-x64.exe.sha256)
+      - name: Record memory use
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          mkdir -p "$OUT"
+          { nproc; free -h; df -h /; cat /sys/fs/cgroup/memory.peak 2>/dev/null || true; } | tee "$OUT/machine.log"
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: windows-x64-untested
+          path: windows-out/
+          if-no-files-found: error
+          retention-days: 3

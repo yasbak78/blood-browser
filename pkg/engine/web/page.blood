@@ -494,9 +494,9 @@ priv fn paintable(r: base.Rect, scale: f32) -> bool {
 }
 
 /// The document's markup as it is now.
-pub fn Page.html(mut p: Page) -> str { html.serialize(p.host.doc, p.host.doc.root, false) }
+pub fn Page.html(mut p: Page) -> str { html5.serialize(p.host.doc, p.host.doc.root, false) }
 
-pub fn Page.outer_html(p: Page, node: base.NodeId) -> str { html.serialize(p.host.doc, node, true) }
+pub fn Page.outer_html(p: Page, node: base.NodeId) -> str { html5.serialize(p.host.doc, node, true) }
 
 pub fn Page.title(p: Page) -> str {
     let t = p.host.doc.find(p.host.doc.root, base.atom.TITLE)

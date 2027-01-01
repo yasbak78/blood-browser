@@ -137,7 +137,7 @@ priv fn field_value(d: dom.Document, styles: Option<view css.Styles>, n: base.No
             else { s = out.into_str_lossy() }
         }
     } else if kind == "html" || kind == "outer_html" {
-        s = html.serialize(d, n, kind == "outer_html")
+        s = html5.serialize(d, n, kind == "outer_html")
     } else if kind == "markdown" {
         s = markdown_at(d, styles, Options {}, n)
     } else if kind == "text" || kind == "number" || kind.is_empty() {

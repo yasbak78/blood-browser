@@ -35,3 +35,11 @@ pub fn site_of(host: str) -> str from {} {
     while at > 0 && host.byte(at - 1) != '.' { at -= 1 }
     net.own(host[at..])
 }
+
+/// Ports are not part of a schemeful site. Opaque contexts cannot access
+/// the partitioned jar.
+pub fn cookie_site(url: str) -> str {
+    let u = std.url.parse(url) ?? return ""
+    if !(u.scheme is "http" | "https") || u.host == "" { return "" }
+    "${u.scheme}://${site_of(u.host)}"
+}

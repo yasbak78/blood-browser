@@ -100,7 +100,7 @@ pub fn HTMLButtonElement_command(d: dom.Document, this: base.NodeId) -> str {
 pub fn HTMLButtonElement_command_for_element(rt: js.Runtime, this: base.NodeId) -> base.NodeId {
     if !has_html(rt.host.doc, this, "commandfor") { return base.NO_NODE }
     let id: view str = ha(rt.host.doc, this, "commandfor")
-    if id == "" && rt.host.html_api.fields.get_view(html_key(rt.host, this)) is .Some(i) { return rt.host.html_api.data[i.to_owned()].command_target }
+    if id == "" && rt.host.html_api.fields.get_view(html_key(rt.host, this)) is .Some(i) { return rt.host.html_api.data[i].command_target }
     html_by_id(rt.host.doc, this, id)
 }
 pub fn HTMLButtonElement_set_command_for_element(mut rt: js.Runtime, this: base.NodeId, value: base.NodeId) {

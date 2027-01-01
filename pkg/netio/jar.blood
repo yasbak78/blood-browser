@@ -13,14 +13,6 @@ pub fn Jar.new() -> Jar { Jar { list: [] } }
 /// mutations still have to reach the front, even if the snapshot arrived first.
 pub fn Jar.clear(mut jar: Jar) { jar.list.clear() }
 
-/// Ports are not part of a schemeful site. Opaque contexts cannot access
-/// the partitioned jar.
-pub fn cookie_site(url: str) -> str {
-    let u = std.url.parse(url) ?? return ""
-    if !(u.scheme is "http" | "https") || u.host == "" { return "" }
-    "${u.scheme}://${site_of(u.host)}"
-}
-
 priv fn matches_domain(host: str, domain: str) -> bool {
     host == domain || (host.len() > domain.len() && host.ends_with(domain)
         && host.byte(host.len() - domain.len() - 1) == '.' && host_ip(host) is .None)

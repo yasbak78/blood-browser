@@ -100,8 +100,20 @@ pub fn search<T: Unit>(r: Regex, input: [T], start: u64, sticky: bool, mut caps:
     s.left = budget - now
     let regs: u64 = r.regs.to_u64()
     if s.regs.len() < regs { s.regs = Vec.filled(regs, NONE) }
-    for i in 0..regs { s.regs[i] = NONE }
+    if regs > 2 {
+        for i in 2..regs { s.regs[i] = NONE }
+    }
     if s.stack.is_empty() { s.stack = Vec.filled(64, Frame { kind: .Undo, pc: 0, a: 0, b: 0 }) }
+    if !sticky && r.seek == .Start {
+        if at != 0 { return .NoMatch }
+        if r.need != EOF && T.find(input, 0, n, r.need) == n { return .NoMatch }
+        let end: u8 = attempt(r, input, 0, mut s)
+        if end == 1 {
+            fill(r, s, mut caps)
+            return .Match
+        }
+        return if end == 2 { .Budget } else { .NoMatch }
+    }
     let need: u64 = 0
     let lead: u32 = r.lead
     loop {
@@ -139,7 +151,19 @@ priv fn literal_result(mut caps: Vec<i64>, at: u64, len: u64) -> Outcome {
     .Match
 }
 
+@inline
 priv fn fill(r: Regex, s: Scratch, mut caps: Vec<i64>) {
+    if r.group_count == 0 {
+        if caps.len() == 2 {
+            caps[0] = s.regs[0].to_i64()
+            caps[1] = s.regs[1].to_i64()
+        } else {
+            caps.clear()
+            caps.push(s.regs[0].to_i64())
+            caps.push(s.regs[1].to_i64())
+        }
+        return
+    }
     let n: u64 = (r.group_count.to_u64() + 1) * 2
     caps.clear()
     for i in 0..n {
@@ -364,6 +388,7 @@ priv fn attempt<T: Unit>(r: Regex, xs: [T], start: u32, mut s: Scratch) -> u8 {
     let pc: u32 = 0
     let at: u32 = start
     let sp: u64 = 0
+    let stack_cap: u64 = s.stack.len()
     let fuel: i64 = s.fuel
     loop {
         if fuel <= 0 {
@@ -374,7 +399,10 @@ priv fn attempt<T: Unit>(r: Regex, xs: [T], start: u32, mut s: Scratch) -> u8 {
         fuel -= 1
         let i: Inst = code[pc.to_u64()]
         // The most frames one instruction pushes, `Strings` apart.
-        if sp + 3 > s.stack.len() && !grow(mut s, sp, 3) { return 2 }
+        if sp + 3 > stack_cap {
+            if !grow(mut s, sp, 3) { return 2 }
+            stack_cap = s.stack.len()
+        }
         pc += 1
         let ok: bool = match i.op {
             .Char => {
@@ -440,7 +468,10 @@ priv fn attempt<T: Unit>(r: Regex, xs: [T], start: u32, mut s: Scratch) -> u8 {
             },
             .Clear => {
                 fuel -= ((i.b - i.a) >> 4).to_i64()
-                if sp + (i.b - i.a).to_u64() > s.stack.len() && !grow(mut s, sp, (i.b - i.a).to_u64()) { return 2 }
+                if sp + (i.b - i.a).to_u64() > stack_cap {
+                    if !grow(mut s, sp, (i.b - i.a).to_u64()) { return 2 }
+                    stack_cap = s.stack.len()
+                }
                 for k in i.a..i.b {
                     let v: u32 = s.regs[k.to_u64()]
                     if v == NONE { continue }
@@ -658,6 +689,7 @@ priv fn attempt<T: Unit>(r: Regex, xs: [T], start: u32, mut s: Scratch) -> u8 {
             .Strings => {
                 if !s.memo || !seen(r, mut s, pc - 1, at.to_u64(), false) {
                     sp = strings(r, xs, mut s, sp, i, pc, at, mut fuel)
+                    stack_cap = s.stack.len()
                 }
                 false
             },

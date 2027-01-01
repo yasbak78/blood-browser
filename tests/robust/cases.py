@@ -13,7 +13,7 @@ import scripts
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / 'tests/corpus/assets'
-TABLE = (ROOT / 'pkg/html/encoding_tables.blood').read_text().split(']', 2)[1]
+TABLE = (ROOT / 'pkg/html5/encoding_tables.blood').read_text().split(']', 2)[1]
 CHARSETS = re.findall(r'"([^"]+)"', TABLE)
 FORMATS = 'png jpg gif webp bmp ico avif ppm qoi ttf otf ttc woff woff2'.split()
 TARGETS = ('html selectors css url svg js module regex json cookie markdown extract '

@@ -38,6 +38,13 @@ priv fn j_keys(v: std.json.Value) -> Vec<str> {
 }
 
 /// Numbers as JSON writes them. JSON has no NaN or infinity.
+priv fn push_num(mut b: std.bytes.Bytes, x: f64) {
+    if !x.is_finite() { b.push_byte('0'); return }
+    let i = x.to_i64()
+    if i.to_f64() == x && i < 9_007_199_254_740_992 && i > -9_007_199_254_740_992 { b.push_i64(i); return }
+    b.push_str(std.json.Value.encode(std.json.Value.from_f64(x)))
+}
+
 priv fn num(x: f64) -> str {
     if !x.is_finite() { return "0" }
     let i = x.to_i64()

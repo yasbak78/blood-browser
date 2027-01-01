@@ -10,7 +10,7 @@ import sys
 # DOM wrappers to the collector even if the leaf belongs to a binding.
 domains = {
     'css_css.': 'style', 'layout_layout.': 'layout', 'engine_web.': 'bindings',
-    'engine_js.': 'js', 'dom_dom.': 'dom', 'html_html.': 'html',
+    'engine_js.': 'js', 'dom_dom.': 'dom', 'html5_html5.': 'html',
     'fonts_fonts.': 'fonts', 'netio_net.': 'net', 'net_net.': 'net',
     'app_app.': 'app', 'image_image.': 'image', 'paint_paint.': 'paint',
 }

@@ -244,7 +244,7 @@ pub fn Host.set_content(mut h: Host, text: str, url: str) {
     end_input(mut h)
 }
 
-priv fn guess_for(url: str) -> html.Guess { if url.starts_with("file:") { .File } else { .Web } }
+priv fn guess_for(url: str) -> html5.Guess { if url.starts_with("file:") { .File } else { .Web } }
 
 /// The encoding that the page around a frame names, when both are of one origin.
 priv fn encoding_around(h: Host) -> str {
@@ -255,7 +255,7 @@ priv fn encoding_around(h: Host) -> str {
 
 priv fn begin_parse(mut h: Host, charset: str) {
     h.view.phase = .Loading
-    h.view.parser = [html.Parser.new(html.Options { scripting: h.o.scripts && !h.tools.scripts_off && !h.view.sandbox_scripts, charset: base.own(charset)
+    h.view.parser = [html5.Parser.new(html5.Options { scripting: h.o.scripts && !h.tools.scripts_off && !h.view.sandbox_scripts, charset: base.own(charset)
         guess: guess_for(h.doc.url), around: encoding_around(h), srcdoc: h.doc.url == "about:srcdoc" })]
 }
 

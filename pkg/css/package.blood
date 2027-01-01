@@ -1,2 +1,2 @@
 /// CSS: tokenizer, parser, selectors, media queries, cascade and computed values.
-Package { name: "css", caps: [], deps: [Dep { name: "base" }, Dep { name: "dom" }] }
+Package { name: "css", caps: [], deps: [Dep { name: "base" }, Dep { name: "dom" }], test_deps: [Dep { name: "html5" }] }

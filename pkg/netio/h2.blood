@@ -323,6 +323,7 @@ priv fn H2.broken(mut h: H2, id: u32, code: u32, why: str, mut out: std.bytes.By
 priv fn H2.complete(mut h: H2, i: u64, mut out: std.bytes.Bytes) {
     if !h.streams[i].sent_end { h2_number(mut out, 3, h.streams[i].id, H2_CANCEL) }
     h.drop(i)
+    h.decoder.credit_stream()
 }
 
 priv fn H2.data(mut h: H2, id: u32, flags: u8, p: [u8], mut out: std.bytes.Bytes) -> Option<H2Event> fails { H2Fault } {
@@ -347,7 +348,7 @@ priv fn H2.data(mut h: H2, id: u32, flags: u8, p: [u8], mut out: std.bytes.Bytes
     }
     if a == b { return if end { .Some(.End { stream: id }) } else { .None } }
     h.idle = 0
-    let bytes: Vec<u8> = []
+    let bytes: Vec<u8> = Vec.with_capacity_u8(b - a)
     bytes.push_bytes(p[a..b])
     .Some(.Data { stream: id, bytes: move bytes, end })
 }
@@ -409,8 +410,9 @@ priv fn H2.head(mut h: H2, mut out: std.bytes.Bytes) -> Option<H2Event> fails { 
     let read = try h.decoder.decode_limits(block.bytes, H2_FIELDS, H2_LIST)
     let fields: Vec<http.H2Field> = match move read {
         .Ok(f) => f
-        .Err(.Compression) => fail h.fault(H2_COMPRESSION, "a header block is malformed", mut out)
         .Err(.ListTooLarge) => return if h.find(id) is .None { .None } else { h.broken(id, H2_CANCEL, "the response headers are too large", mut out)? }
+        .Err(.Compression) => fail h.fault(H2_COMPRESSION, "a header block is malformed", mut out)
+        .Err(.WorkLimit) => fail h.fault(H2_CALM, "the server repeats long header names too often", mut out)
     }
     let .Some(i) = h.find(id) else { return .None }
     if h.streams[i].answered {

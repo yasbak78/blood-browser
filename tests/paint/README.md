@@ -13,7 +13,7 @@ these trusted local fixtures. It takes fresh headless screenshots, stores
 both PNGs and the absolute RGB difference in the output directory, and counts
 a pixel once if **any channel differs by more than 16** (0..255). Both renders
 are 360×240 at device scale 1, white backdrop, no scrollbars. The Blood probe
-runs html.parse, the CSS engine with inline and embedded styles, layout.run
+runs html5.parse, the CSS engine with inline and embedded styles, layout.run
 and paint.render_with. Only one system font (fc-match Arial) is registered.
 No image, font metrics or layout data from Chrome are used by Blood.
 

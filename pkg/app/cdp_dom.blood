@@ -69,58 +69,138 @@ priv fn remember_children(mut s: PageSess, h: web.Host, n: base.NodeId, depth: i
 }
 
 /// A `DOM.Node` of the document the host is in, with children down to `depth`, -1 for all.
-priv fn node_json(c: Cdp, h: web.Host, n: base.NodeId, depth: i64, whitespace: bool) -> str {
+/// Written directly into `out` to avoid O(N * depth) string joining and per-node allocations.
+priv fn push_node_json(c: Cdp, h: web.Host, n: base.NodeId, depth: i64, whitespace: bool, mut out: std.bytes.Bytes) {
     let x: view dom.Node = h.doc.at(n)
     let number = node_number(h.at, n)
-    let kind: u32 = match x.kind { .Element => 1, .Text => 3, .CData => 4, .ProcessingInstruction => 7, .Comment => 8, .Document => 9, .Doctype => 10, .Fragment => 11, .Attribute => 2 }
-    let local = if x.kind is .Element { base.own(h.doc.atoms.text(x.name)) } else { "" }
-    let name: str = match x.kind {
-        .Element => if x.ns is .Html { local.ascii_upper_str() } else { local.clone() }
-        .Text => "#text", .CData => "#cdata-section", .Comment => "#comment", .Document => "#document", .Fragment => "#document-fragment"
-        _ => base.own(h.doc.atoms.text(x.name))
+    let kind: u64 = match x.kind { .Element => 1, .Text => 3, .CData => 4, .ProcessingInstruction => 7, .Comment => 8, .Document => 9, .Doctype => 10, .Fragment => 11, .Attribute => 2 }
+    out.push_str("{\"nodeId\":")
+    out.push_u64(number)
+    out.push_str(",\"backendNodeId\":")
+    out.push_u64(number)
+    out.push_str(",\"nodeType\":")
+    out.push_u64(kind)
+    out.push_str(",\"nodeName\":")
+    match x.kind {
+        .Element => {
+            let local: view str = h.doc.atoms.text(x.name)
+            if x.ns is .Html {
+                let start = out.len()
+                out.push_byte('"')
+                let plain = true
+                for b in octets(local) {
+                    if b >= 'a' && b <= 'z' { out.push_byte(b - 32) }
+                    else if b == '"' || b == '\\' || b < 0x20 { plain = false; break }
+                    else { out.push_byte(b) }
+                }
+                if plain { out.push_byte('"') }
+                else {
+                    out.truncate(start)
+                    std.json.push_str(mut out, base.own(local).ascii_upper_str())
+                }
+            } else { std.json.push_str(mut out, local) }
+            out.push_str(",\"localName\":")
+            std.json.push_str(mut out, local)
+        }
+        .Text => out.push_str("\"#text\",\"localName\":\"\"")
+        .CData => out.push_str("\"#cdata-section\",\"localName\":\"\"")
+        .Comment => out.push_str("\"#comment\",\"localName\":\"\"")
+        .Document => out.push_str("\"#document\",\"localName\":\"\"")
+        .Fragment => out.push_str("\"#document-fragment\",\"localName\":\"\"")
+        _ => {
+            std.json.push_str(mut out, h.doc.atoms.text(x.name))
+            out.push_str(",\"localName\":\"\"")
+        }
     }
-    let value = if x.kind is .Text | .Comment | .CData { x.text.clone() } else { "" }
-    let kids: Vec<str> = []
-    // Keep an only text child even in a shallow description. A client
-    // editing the text needs its ID, not just the parent's child count.
+    out.push_str(",\"nodeValue\":")
+    if x.kind is .Text | .Comment | .CData { std.json.push_str(mut out, x.text) }
+    else { out.push_str("\"\"") }
+
     let next_depth: i64 = if depth < 0 || depth > 128 { 127 } else if depth > 0 { depth - 1 } else { 0 }
+    let emit_kids = depth != 0 || (x.kids == 1 && x.first.is_some() && h.doc.at(x.first).kind is .Text)
     let count: u64 = 0
     let k = x.first
     while k.is_some() {
-        if tree_child(h, k, whitespace) {
-            count += 1
-            if depth != 0 || (x.kids == 1 && h.doc.at(k).kind is .Text) {
-                kids.push(node_json(c, h, k, next_depth, whitespace))
-            }
-        }
+        if tree_child(h, k, whitespace) { count += 1 }
         k = h.doc.at(k).next
     }
-    let t = "{\"nodeId\":$number,\"backendNodeId\":$number,\"nodeType\":$kind,\"nodeName\":${q(name)},\"localName\":${q(local)},\"nodeValue\":${q(value)}"
-    if x.kind is .Element | .Document | .Fragment { t.push(",\"childNodeCount\":$count") }
-    if kids.len() > 0 { t.push(",\"children\":[${std.text.join(kids, ",")}]") }
+    if x.kind is .Element | .Document | .Fragment {
+        out.push_str(",\"childNodeCount\":")
+        out.push_u64(count)
+    }
+    if emit_kids && count > 0 {
+        out.push_str(",\"children\":[")
+        let first = true
+        let ck = x.first
+        while ck.is_some() {
+            if tree_child(h, ck, whitespace) {
+                if !first { out.push_byte(',') }
+                first = false
+                push_node_json(c, h, ck, next_depth, whitespace, mut out)
+            }
+            ck = h.doc.at(ck).next
+        }
+        out.push_byte(']')
+    }
     if x.kind is .Element {
-        let at: Vec<str> = []
-        for a in x.attrs { at.push(q(h.doc.atoms.text(a.name))); at.push(q(a.value)) }
-        t.push(",\"attributes\":[${std.text.join(at, ",")}]")
-        if x.ns is .Svg { t.push(",\"isSVG\":true") }
+        out.push_str(",\"attributes\":[")
+        for i in 0..x.attrs.len() {
+            if i > 0 { out.push_byte(',') }
+            std.json.push_str(mut out, h.doc.atoms.text(x.attrs[i].name))
+            out.push_byte(',')
+            std.json.push_str(mut out, x.attrs[i].value)
+        }
+        out.push_byte(']')
+        if x.ns is .Svg { out.push_str(",\"isSVG\":true") }
         if h.view.frames.lookup(n.ix) is .Some(d) {
             let f = c.frame_of_doc(d)
             if f != 0 && d < h.documents() {
                 // In-process frames have a document node even in a shallow
                 // tree. Selectors can use that ID as the root of a query.
                 let root = node_number(d, dom.PAGE)
-                t.push(",\"frameId\":\"${c.frames[f].id}\",\"contentDocument\":{\"nodeId\":$root,\"backendNodeId\":$root,\"nodeType\":9,\"nodeName\":\"#document\",\"localName\":\"\",\"nodeValue\":\"\",\"documentURL\":${q(c.frames[f].url)}}")
+                out.push_str(",\"frameId\":\"")
+                out.push_str(c.frames[f].id)
+                out.push_str("\",\"contentDocument\":{\"nodeId\":")
+                out.push_u64(root)
+                out.push_str(",\"backendNodeId\":")
+                out.push_u64(root)
+                out.push_str(",\"nodeType\":9,\"nodeName\":\"#document\",\"localName\":\"\",\"nodeValue\":\"\",\"documentURL\":")
+                std.json.push_str(mut out, c.frames[f].url)
+                out.push_byte('}')
             }
         }
-        if x.parent == h.doc.root && x.name == base.atom.HTML { t.push(",\"frameId\":\"${frame_id_of(c, h, h.at)}\"") }
-        if x.shadow.is_some() && depth != 0 { t.push(",\"shadowRoots\":[${node_json(c, h, x.shadow, next_depth, whitespace)}]") }
+        if x.parent == h.doc.root && x.name == base.atom.HTML {
+            out.push_str(",\"frameId\":\"")
+            out.push_str(frame_id_of(c, h, h.at))
+            out.push_byte('"')
+        }
+        if x.shadow.is_some() && depth != 0 {
+            out.push_str(",\"shadowRoots\":[")
+            push_node_json(c, h, x.shadow, next_depth, whitespace, mut out)
+            out.push_byte(']')
+        }
     }
     if x.kind is .Document {
-        t.push(",\"documentURL\":${q(h.doc.url)},\"baseURL\":${q(if h.doc.base_url == "" { h.doc.url } else { h.doc.base_url })},\"xmlVersion\":\"\",\"compatibilityMode\":\"${if h.doc.quirks is .Yes { "QuirksMode" } else { "NoQuirksMode" }}\"")
-        if h.view.parent != web.NO_SLOT { t.push(",\"frameId\":\"${frame_id_of(c, h, h.at)}\"") }
+        out.push_str(",\"documentURL\":")
+        std.json.push_str(mut out, h.doc.url)
+        out.push_str(",\"baseURL\":")
+        std.json.push_str(mut out, if h.doc.base_url == "" { h.doc.url } else { h.doc.base_url })
+        out.push_str(",\"xmlVersion\":\"\",\"compatibilityMode\":\"")
+        out.push_str(if h.doc.quirks is .Yes { "QuirksMode" } else { "NoQuirksMode" })
+        out.push_byte('"')
+        if h.view.parent != web.NO_SLOT {
+            out.push_str(",\"frameId\":\"")
+            out.push_str(frame_id_of(c, h, h.at))
+            out.push_byte('"')
+        }
     }
-    t.push("}")
-    t
+    out.push_byte('}')
+}
+
+priv fn node_json(c: Cdp, h: web.Host, n: base.NodeId, depth: i64, whitespace: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(256)
+    push_node_json(c, h, n, depth, whitespace, mut out)
+    out.to_str() ?? "{}"
 }
 
 priv fn quad(r: base.Rect) -> str {
@@ -183,16 +263,24 @@ priv fn reveal(mut c: Cdp, h: web.Host, session: u32, matches: [base.NodeId]) {
 }
 
 priv fn send_children(mut c: Cdp, h: web.Host, session: u32, up: base.NodeId, depth: i64) {
-    let nodes: Vec<str> = []
     for s in mut c.sess { if s.ix == session { remember_children(mut s, h, up, depth) } }
     let whitespace = include_whitespace(c, session)
+    let out = std.bytes.Bytes.with_capacity(512)
+    out.push_str("{\"parentId\":")
+    out.push_u64(node_number(h.at, up))
+    out.push_str(",\"nodes\":[")
+    let first = true
     let k = h.doc.at(up).first
     while k.is_some() {
-        if tree_child(h, k, whitespace) { nodes.push(node_json(c, h, k, depth - 1, whitespace)) }
+        if tree_child(h, k, whitespace) {
+            if !first { out.push_byte(',') }
+            first = false
+            push_node_json(c, h, k, depth - 1, whitespace, mut out)
+        }
         k = h.doc.at(k).next
     }
-    let data = "{\"parentId\":${node_number(h.at, up)},\"nodes\":[${std.text.join(nodes, ",")}]}"
-    c.emit_to(session, "DOM.setChildNodes", data)
+    out.push_str("]}")
+    c.emit_to(session, "DOM.setChildNodes", out.to_str() ?? "{}")
 }
 
 /// Unlike a WebDriver element locator, DOM search can return text
@@ -282,7 +370,7 @@ priv fn edit_attributes(mut c: Cdp, mut rt: js.Runtime, a: NodeAt, method: str, 
     if method == "DOM.setAttributesAsText" {
         let text = j_at(v, "text").as_str() ?? fail cdp_params("Missing text")
         // Parse just for the attributes; never insert this markup into the page.
-        let scratch = html.parse("<div $text>", html.Options { charset: "utf-8" })
+        let scratch = html5.parse("<div $text>", html5.Options { charset: "utf-8" })
         let div = scratch.find(scratch.root, base.atom.DIV)
         if div.is_none() { fail cdp_fail("Could not parse attributes") }
         remove = !name.is_empty()
@@ -375,8 +463,11 @@ priv fn dom_command(mut c: Cdp, mut p: web.Page, session: u32, method: str, v: s
         "DOM.describeNode" => {
             let a = node_param(c, mut p, v)?
             p.host.enter(a.doc)
-            let t = node_json(c, p.host, a.node, j_num(v, "depth", 0.0).to_i64(), include_whitespace(c, session))
-            return .Some("{\"node\":$t}")
+            let out = std.bytes.Bytes.with_capacity(256)
+            out.push_str("{\"node\":")
+            push_node_json(c, p.host, a.node, j_num(v, "depth", 0.0).to_i64(), include_whitespace(c, session), mut out)
+            out.push_byte('}')
+            return .Some(out.to_str() ?? "{}")
         }
         "DOM.getDocument" => {
             let depth = j_num(v, "depth", 2.0).to_i64()
@@ -390,25 +481,34 @@ priv fn dom_command(mut c: Cdp, mut p: web.Page, session: u32, method: str, v: s
                     s.tree_version = p.host.doc.version
                 }
             }
-            let t = node_json(c, p.host, p.host.doc.root, depth, include_whitespace(c, session))
-            return .Some("{\"root\":$t}")
+            let est = if depth < 0 { p.host.doc.nodes.len() * 192 } else { 1024 }
+            let out = std.bytes.Bytes.with_capacity(std.num.min(est, 4_194_304))
+            out.push_str("{\"root\":")
+            push_node_json(c, p.host, p.host.doc.root, depth, include_whitespace(c, session), mut out)
+            out.push_byte('}')
+            return .Some(out.to_str() ?? "{}")
         }
         "DOM.getFlattenedDocument" => {
             let whitespace = include_whitespace(c, session)
-            let all: Vec<str> = []
             for s in mut c.sess {
                 if s.ix == session {
                     s.dom_sent = Map.new()
                     remember_children(mut s, p.host, p.host.doc.root, -1)
                 }
             }
+            let out = std.bytes.Bytes.with_capacity(std.num.min(p.host.doc.nodes.len() * 192, 4_194_304))
+            out.push_str("{\"nodes\":[")
+            let first = true
             for i in 0..p.host.doc.nodes.len() {
                 let n = base.NodeId { ix: i.to_u32() }
                 if in_document(p.host.doc, n) && tree_child(p.host, n, whitespace) {
-                    all.push(node_json(c, p.host, n, 0, whitespace))
+                    if !first { out.push_byte(',') }
+                    first = false
+                    push_node_json(c, p.host, n, 0, whitespace, mut out)
                 }
             }
-            return .Some("{\"nodes\":[${std.text.join(all, ",")}]}")
+            out.push_str("]}")
+            return .Some(out.to_str() ?? "{}")
         }
         "DOM.requestNode" => {
             let a = node_param(c, mut p, v)?
@@ -463,7 +563,7 @@ priv fn dom_command(mut c: Cdp, mut p: web.Page, session: u32, method: str, v: s
         "DOM.getOuterHTML" => {
             let a = node_param(c, mut p, v)?
             p.host.enter(a.doc)
-            return .Some("{\"outerHTML\":${q(html.serialize(p.host.doc, a.node, true))}}")
+            return .Some("{\"outerHTML\":${q(html5.serialize(p.host.doc, a.node, true))}}")
         }
         "DOM.querySelector" | "DOM.querySelectorAll" => {
             let a = node_param(c, mut p, v)?

@@ -73,7 +73,7 @@ pub struct HtmlMedia {
 }
 priv fn media_ix(mut h: Host, n: base.NodeId) -> u32 {
     let key = html_key(h, n)
-    if h.html_api.media_ix.get_view(key) is .Some(i) { return i.to_owned() }
+    if h.html_api.media_ix.get_view(key) is .Some(i) { return i }
     let i = h.html_api.media.len().to_u32()
     h.html_api.media_ix.insert(key, i)
     h.html_api.media.push(HtmlMedia { node: n, muted: has_html(h.doc, n, "muted") })

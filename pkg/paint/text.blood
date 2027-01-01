@@ -207,7 +207,7 @@ priv fn draw_run(mut p: Painter, mut db: fonts.FontDb, run: fonts.Run, x: f32, y
         let sub = ((ax - ix) * 4.0).to_u32() & 3
         let key = GlyphKey { face: run.face.ix, glyph: g.id, size: std.f32.to_bits(size), how: sub | style }
         let slot: u32 = NONE
-        if p.cache.glyphs.index.get_view(key) is .Some(s) { slot = s.to_owned() }
+        if p.cache.glyphs.index.get_view(key) is .Some(s) { slot = s }
         if slot == NONE && draw_color(mut p,mut db,run,g.id,gx,y-g.dy,size,color) { continue }
         if slot == NONE { slot = add_glyph(mut p.cache.glyphs, mut db, key, run, size, sub, level) }
         let iy = std.f32.floor(at.y + 0.5).to_i32()

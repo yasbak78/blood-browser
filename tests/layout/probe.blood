@@ -38,7 +38,7 @@ pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fa
     let compare = std.sys.Env.var("LAYOUT_PAIRS").is_some()
     let first:Vec<u8> = []
     for path in std.os.args() {
-        let doc = html.parse(std.sys.Fs.read(path)?,html.Options { charset:"utf-8" })
+        let doc = html5.parse(std.sys.Fs.read(path)?,html5.Options { charset:"utf-8" })
         let engine = css.Engine.new(css.Media { width:opts.viewport.w,height:opts.viewport.h })
         let sheets:Vec<css.Sheet> = []
         let n = doc.next_in(doc.root,doc.root)

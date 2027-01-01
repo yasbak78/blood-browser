@@ -50,7 +50,7 @@ priv fn number_value(text: str) -> str {
 priv fn number_typed(h: Host, n: base.NodeId) -> str {
     if input_type(h.doc, n) != "number" { return "" }
     let .Some(i) = h.html_api.fields.get_view(html_key(h, n)) else { return "" }
-    h.html_api.data[i.to_owned()].typed.clone()
+    h.html_api.data[i].typed.clone()
 }
 
 /// The `type` of `n` was written, by any way there is. An input that is no number field any more forgets the

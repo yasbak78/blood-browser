@@ -383,7 +383,7 @@ priv fn new_slot(owner: base.NodeId, url: str, media: str, depth: u32) -> SheetS
 /// apply this to external sheets, HTML or script-created text nodes.
 priv fn style_chars(raw: str) -> str {
     if !raw.contains("<") && !raw.contains("&") { return base.own(raw) }
-    let .Some(xml) = (try html.parse_xml_checked("<style>$raw</style>")).ok() else { return base.own(raw) }
+    let .Some(xml) = (try html5.parse_xml_checked("<style>$raw</style>")).ok() else { return base.own(raw) }
     xml.text_content(xml.root)
 }
 

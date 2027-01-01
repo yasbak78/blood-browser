@@ -70,7 +70,7 @@ pub fn Images.add_node(mut im: Images, n: base.NodeId, move p: Picture) -> u32 {
 }
 
 pub fn Images.find(im: Images, url: str) -> Option<u32> {
-    if im.by_url.get_view(url) is .Some(i) { .Some(i.to_owned()) } else { .None }
+    if im.by_url.get_view(url) is .Some(i) { .Some(i) } else { .None }
 }
 
 /// The natural size of a picture, for `layout.run`. A broken one has none.

@@ -230,7 +230,7 @@ priv fn html_lf(s: str) -> str { s.replace("\r\n", "\n").replace("\r", "\n") }
 pub fn HTMLTextAreaElement_value(rt: js.Runtime, this: base.NodeId) -> str { textarea_value(rt.host, this) }
 priv fn textarea_value(h: Host, n: base.NodeId) -> str {
     if h.html_api.fields.get_view(html_key(h, n)) is .Some(i) {
-        let f = h.html_api.data[i.to_owned()]
+        let f = h.html_api.data[i]
         if f.dirty { return f.value.clone() }
     }
     html_lf(child_text(h.doc, n))
@@ -292,12 +292,12 @@ pub fn HTMLInputElement_set_indeterminate(mut rt: js.Runtime, this: base.NodeId,
 
 priv fn input_files(rt: js.Runtime, n: base.NodeId) -> Handle {
     let .Some(ix) = rt.host.html_api.fields.get_view(html_key(rt.host, n)) else { return NO_HANDLE }
-    let .Some(root) = rt.host.html_api.data[ix.to_owned()].files else { return NO_HANDLE }
+    let .Some(root) = rt.host.html_api.data[ix].files else { return NO_HANDLE }
     Handle { ix: unwrap(rt, rt.rooted(root)).ix }
 }
 priv fn clear_files(mut rt: js.Runtime, n: base.NodeId) {
     let .Some(ix) = rt.host.html_api.fields.get_view(html_key(rt.host, n)) else { return }
-    let i = ix.to_owned()
+    let i = ix
     if rt.host.html_api.data[i].files is .Some(r) {
         if rt.host.html_api.data[i].has_files { rt.host.doc.note_state(n) }
         rt.unroot(r)
@@ -389,7 +389,7 @@ priv fn html_clone_values(mut h: Host, from: base.NodeId, to: base.NodeId, deep:
     while a.is_some() && b.is_some() {
         let t: view str = html_tag(h.doc, a)
         if (t is "input" | "textarea") && h.html_api.fields.get_view(html_key(h, a)) is .Some(ix) {
-            let old = ix.to_owned()
+            let old = ix
             if h.html_api.data[old].dirty {
                 let v = h.html_api.data[old].value.clone()
                 field_set(mut h, b, move v, false)

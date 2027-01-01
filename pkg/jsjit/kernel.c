@@ -6,10 +6,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if defined(__linux__) && defined(__x86_64__) && !defined(__ILP32__) && !defined(BB_NO_JIT)
-#include <sys/mman.h>
+#if ((defined(__linux__) && !defined(__ILP32__)) || defined(_WIN32)) && defined(__x86_64__) && !defined(BB_NO_JIT)
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <sys/mman.h>
 #include <unistd.h>
+#endif
 
 enum { PAGE = 4096, MAX_OPS = 20, MAX_FLOW = 56, FIRST = 11, LANES = 4096, HEADER = 32, EXITS_CAP = 2 * MAX_FLOW + 16 };
 typedef struct {
@@ -243,16 +248,33 @@ static void emit_lea_add_imm8(Assembler *a, int r_x, uint8_t imm) {
     }
 }
 
+// The three page steps: private and writable, then read/execute, then gone.
+#ifdef _WIN32
+int32_t bb_kernel_supported(void) { SYSTEM_INFO s; GetSystemInfo(&s); return s.dwPageSize == PAGE; }
+static void *page_new(void) { return VirtualAlloc(NULL, PAGE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); }
+static int page_seal(void *p) {
+    DWORD old;
+    return VirtualProtect(p, PAGE, PAGE_EXECUTE_READ, &old) && FlushInstructionCache(GetCurrentProcess(), p, PAGE);
+}
+static void page_free(void *p) { VirtualFree(p, 0, MEM_RELEASE); }
+#else
 int32_t bb_kernel_supported(void) { return sysconf(_SC_PAGESIZE) == PAGE; }
+static void *page_new(void) {
+    void *p = mmap(NULL, PAGE, PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    return p == MAP_FAILED ? NULL : p;
+}
+static int page_seal(void *p) { return mprotect(p, PAGE, PROT_READ | PROT_EXEC) == 0; }
+static void page_free(void *p) { munmap(p, PAGE); }
+#endif
 
 // Fail closed before reserving a worker. Probe only the same private
 // W -> RX transition used below. There is no code and nothing is run.
 int32_t bb_kernel_permitted(void) {
     if (!bb_kernel_supported()) return 0;
-    void *p = mmap(NULL, PAGE, PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (p == MAP_FAILED) return 0;
-    int ok = p && mprotect(p, PAGE, PROT_READ | PROT_EXEC) == 0;
-    munmap(p, PAGE);
+    void *p = page_new();
+    if (!p) return 0;
+    int ok = page_seal(p);
+    page_free(p);
     return ok;
 }
 
@@ -1753,12 +1775,11 @@ static void *build_nested_impl(const uint32_t *ops, size_t count, int allow_avx2
     byte(&a, 0x5d); byte(&a, 0x5b);
     byte(&a, 0x31); byte(&a, 0xc0); byte(&a, 0xc3);
     if (a.overflow) return NULL;
-    void *p = mmap(NULL, PAGE, PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (p == MAP_FAILED) return NULL;
-    if (!p) { munmap(p, PAGE); return NULL; }
+    void *p = page_new();
+    if (!p) return NULL;
     memcpy(p, a.bytes, a.len);
-    if (mprotect(p, PAGE, PROT_READ | PROT_EXEC)) {
-        munmap(p, PAGE);
+    if (!page_seal(p)) {
+        page_free(p);
         return NULL;
     }
     return p;
@@ -1834,12 +1855,11 @@ void *bb_kernel_build(const uint32_t *ops, size_t count, uint32_t mode) {
     if (a.overflow) return NULL;
     // Never request write and execute together. A published page is
     // immutable and has no writable alias. Policy failure is a normal miss.
-    void *p = mmap(NULL, PAGE, PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (p == MAP_FAILED) return NULL;
-    if (!p) { munmap(p, PAGE); return NULL; }
+    void *p = page_new();
+    if (!p) return NULL;
     memcpy(p, a.bytes, a.len);
-    if (mprotect(p, PAGE, PROT_READ | PROT_EXEC)) {
-        munmap(p, PAGE);
+    if (!page_seal(p)) {
+        page_free(p);
         return NULL;
     }
     return p;
@@ -1847,10 +1867,11 @@ void *bb_kernel_build(const uint32_t *ops, size_t count, uint32_t mode) {
 
 int32_t bb_kernel_run(void *p, uint64_t *data, size_t size, uint32_t n, uint32_t offset) {
     if (!p || !data || size != HEADER + LANES || !n || n > 256 || offset > LANES - n) return 0;
-    return ((int32_t (*)(uint64_t *, uint64_t *, uint32_t))p)(data, data + HEADER + offset, n);
+    // The attribute makes a Windows caller pass and keep registers the SysV way.
+    return ((int32_t (__attribute__((sysv_abi)) *)(uint64_t *, uint64_t *, uint32_t))p)(data, data + HEADER + offset, n);
 }
 
-void bb_kernel_free(void *p) { if (p) munmap(p, PAGE); }
+void bb_kernel_free(void *p) { if (p) page_free(p); }
 #else
 int32_t bb_kernel_supported(void) { return 0; }
 int32_t bb_kernel_permitted(void) { return 0; }

@@ -187,7 +187,7 @@ pub fn Element_set_html(mut rt: js.Runtime, this: base.NodeId, text: str, option
 pub fn ShadowRoot_set_html(mut rt: js.Runtime, this: base.NodeId, text: str, options: SetHTMLOptions) fails { js.Throw } { set_safe_html(mut rt, this, text, options)? }
 pub fn Document_parse_html(mut rt: js.Runtime, text: str, options: SetHTMLOptions) -> base.NodeId fails { js.Throw } {
     let s = chosen_sanitizer(mut rt, options.sanitizer)?
-    let doc = parse_html_document(mut rt, text, html.Options {})
+    let doc = parse_html_document(mut rt, text, html5.Options {})
     sanitize(mut rt, doc, s, 0)
     doc
 }

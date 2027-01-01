@@ -115,7 +115,7 @@ priv fn paint_replaced(mut p: Painter, mut db: fonts.FontDb, v: View, b: u32) {
         return
     }
     if v.images.by_node.get_view(n.ix) is .Some(i) {
-        let ix = i.to_owned()
+        let ix = i
         if ix < v.images.items.len() && !(v.images.items[ix] is .Broken) {
             paint_object(mut p, mut db, v, b, area, ix)
             // Data that breaks off after a good header leaves an empty box, without the icon.

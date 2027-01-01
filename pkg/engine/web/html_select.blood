@@ -360,7 +360,7 @@ priv fn sync_choice(mut d: dom.Document, select: base.NodeId, structural: bool, 
     }
     if targets.is_empty() { return }
     let choices = if multiple { select_items(d, select) } else { selected_items(d, select) }
-    for target in targets { html.refresh_content(mut d, target, choices, multiple) }
+    for target in targets { html5.refresh_content(mut d, target, choices, multiple) }
 }
 
 priv fn select_tree_changed(mut d: dom.Document, n: base.NodeId, preferred: base.NodeId) {

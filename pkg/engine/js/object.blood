@@ -99,17 +99,30 @@ priv fn set_elems(mut rt: Runtime, o: u32, list: u32) {
 @inline
 @overflow(wrap)
 pub fn Runtime.new_cell(mut rt: Runtime, shape: u32) -> u32 {
-    let words = rt.shapes[shape].words.to_u32()
-    let class = rt.shapes[shape].class
+    let s = rt.shapes[shape]
+    let words = s.words.to_u32()
+    let class = s.class
     let o = rt.alloc(words)
     rt.heap[o] = head(class, shape, words)
     rt.heap[o + 1] = 0
     if words == 6 {
         // Four inline slots on the ordinary empty object shape.
-        rt.heap[o+2] = UNDEFINED.bits
-        rt.heap[o+3] = UNDEFINED.bits
-        rt.heap[o+4] = UNDEFINED.bits
-        rt.heap[o+5] = UNDEFINED.bits
+        rt.heap[o + 2] = UNDEFINED.bits
+        rt.heap[o + 3] = UNDEFINED.bits
+        rt.heap[o + 4] = UNDEFINED.bits
+        rt.heap[o + 5] = UNDEFINED.bits
+    } else if words == 4 {
+        // Arrays, DOM wrappers, native functions, Promises, Maps, Sets.
+        rt.heap[o + 2] = UNDEFINED.bits
+        rt.heap[o + 3] = UNDEFINED.bits
+    } else if words == 8 {
+        // Closures and 6-slot objects.
+        rt.heap[o + 2] = UNDEFINED.bits
+        rt.heap[o + 3] = UNDEFINED.bits
+        rt.heap[o + 4] = UNDEFINED.bits
+        rt.heap[o + 5] = UNDEFINED.bits
+        rt.heap[o + 6] = UNDEFINED.bits
+        rt.heap[o + 7] = UNDEFINED.bits
     } else {
         for i in o + 2..o + words { rt.heap[i] = UNDEFINED.bits }
     }
@@ -242,6 +255,19 @@ pub fn Runtime.get_prop(mut rt: Runtime, o: u32, key: Key, receiver: Value) -> V
         if class == CLASS_TYPED_ARRAY && typed_index(mut rt, key) is .Some(i) {
             return typed_read(mut rt, Value.object(at), i)
         }
+        if class == CLASS_ARRAY && key.is_index() {
+            let list = rt.elems(at)
+            if key.ix() < rt.list_cap(list) {
+                let v = rt.list_get(list, key.ix())
+                if !v.is_empty() { return v }
+            }
+            if rt.shapes[rt.shape_of(at)].flags & SF_INDEXES == 0 {
+                if !rt.inherits_elements(at) { return UNDEFINED }
+                at = rt.shapes[rt.shape_of(at)].proto
+                if at == 0 { return UNDEFINED }
+                continue
+            }
+        }
         if is_exotic(class) {
             if rt.get_own(at, key)? is .Some(d) {
                 if d.flags & ACCESSOR == 0 { return d.value }
@@ -300,6 +326,16 @@ pub fn Runtime.has_prop(mut rt: Runtime, o: u32, key: Key) -> bool fails { Throw
         if class == CLASS_TYPED_ARRAY && typed_index(mut rt, key) is .Some(i) {
             return i < typed_length(rt, Value.object(at))
         }
+        if class == CLASS_ARRAY && key.is_index() {
+            let list = rt.elems(at)
+            if key.ix() < rt.list_cap(list) && !rt.list_get(list, key.ix()).is_empty() { return true }
+            if rt.shapes[rt.shape_of(at)].flags & SF_INDEXES == 0 {
+                if !rt.inherits_elements(at) { return false }
+                at = rt.shapes[rt.shape_of(at)].proto
+                if at == 0 { return false }
+                continue
+            }
+        }
         // Ordinary named presence needs neither a slot read nor a
         // descriptor. Keep lazy materialization and all exotic hooks.
         if !key.is_index() && !is_exotic(class) && rt.heap[at] & HF_LAZY == 0 {
@@ -321,8 +357,22 @@ pub fn Runtime.has_prop(mut rt: Runtime, o: u32, key: Key) -> bool fails { Throw
 /// no setter, not extensible.
 @inline(never)
 pub fn Runtime.set_prop(mut rt: Runtime, o: u32, key: Key, v: Value, receiver: Value) -> bool fails { Throw } {
-    if receiver == Value.object(o) && rt.kind_of(o) == CLASS_HOST_EXOTIC && rt.exotic(EXOTIC_SET, o, key, v)? {
-        return rt.ret != FALSE
+    if receiver.bits == Value.object(o).bits {
+        let class = rt.kind_of(o)
+        if class == CLASS_ARRAY && key.is_index() {
+            let i = key.ix()
+            let list = rt.elems(o)
+            if i < rt.list_cap(list) && !rt.list_get(list, i).is_empty() {
+                if rt.heap[o] & HF_FROZEN_ELEMS != 0 { return false }
+                rt.list_set(list, i, v)
+                return true
+            }
+            if rt.shapes[rt.shape_of(o)].flags & SF_INDEXES == 0 && rt.heap[o] & HF_NO_EXTEND == 0 && !rt.inherits_elements(o) {
+                return array_add(mut rt, o, i, v)
+            }
+        } else if class == CLASS_HOST_EXOTIC && rt.exotic(EXOTIC_SET, o, key, v)? {
+            return rt.ret != FALSE
+        }
     }
     let at = o
     loop {
@@ -767,13 +817,19 @@ pub fn Runtime.own_keys(mut rt: Runtime, o: u32) -> Vec<Key> fails { Throw } {
     }
     if rt.heap[o] & HF_LAZY != 0 { rt.unlazy(o) }
     let list = rt.elems(o)
-    for i in 0u32..rt.list_cap(list) { if !rt.list_get(list, i).is_empty() { out.push(Key.index(i)) } }
+    if list != 0 {
+        let cap = rt.list_cap(list)
+        for i in 0u32..cap { if !rt.list_get(list, i).is_empty() { out.push(Key.index(i)) } }
+    }
     let shape = rt.shape_of(o)
-    let count = rt.shapes[shape].count
-    if rt.shapes[shape].flags & SF_INDEXES != 0 {
+    let s = rt.shapes[shape]
+    let count = s.count
+    if count > 0 { out.reserve(count.to_u64()) }
+    if s.flags & SF_INDEXES != 0 {
         let start = out.len()
-        for i in 0u32..count {
-            let k = Key { bits: rt.prop_at(shape, i).key }
+        let props = rt.tables[s.table].props[0..count.to_u64()]
+        for i in 0..props.len() {
+            let k = Key { bits: props[i].key }
             if k.bits != 0 && k.is_index() { out.push(k) }
         }
         if start > 0 || out.len() > 1 { out.sort_by { a, b => a.bits.cmp(b.bits) } }
@@ -784,14 +840,17 @@ pub fn Runtime.own_keys(mut rt: Runtime, o: u32) -> Vec<Key> fails { Throw } {
         _ => {}
     }
     let symbols = false
-    for i in 0u32..count {
-        let k = Key { bits: rt.prop_at(shape, i).key }
-        if k.is_string() { out.push(k) } else if k.is_symbol() { symbols = true }
-    }
-    if symbols {
-        for i in 0u32..count {
-            let k = Key { bits: rt.prop_at(shape, i).key }
-            if k.is_symbol() && rt.heap[k.ix()] & HF_PRIVATE == 0 { out.push(k) }
+    if count > 0 {
+        let props = rt.tables[s.table].props[0..count.to_u64()]
+        for i in 0..props.len() {
+            let k = Key { bits: props[i].key }
+            if k.is_string() { out.push(k) } else if k.is_symbol() { symbols = true }
+        }
+        if symbols {
+            for i in 0..props.len() {
+                let k = Key { bits: props[i].key }
+                if k.is_symbol() && rt.heap[k.ix()] & HF_PRIVATE == 0 { out.push(k) }
+            }
         }
     }
     out

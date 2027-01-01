@@ -15,7 +15,7 @@ test "viewBox only images have a concrete DOM size but retain a ratio for layout
 
 test "standalone SVG missing dimensions use default axes except for explicit zero" {
     for w in ["","width='100%'","width='0'"] {
-        let d = html.parse("<svg ${w} height='26'></svg>",html.Options {})
+        let d = html5.parse("<svg ${w} height='26'></svg>",html5.Options {})
         let s = svg_size(d)
         complete_svg_size(d,mut s)
         assert s.h == 26.0 && s.ratio == 0.0
@@ -25,7 +25,7 @@ test "standalone SVG missing dimensions use default axes except for explicit zer
 
 test "an SVG picture that may be stretched has a ratio only with both its sides" {
     for c in [("",4.0f32),("preserveAspectRatio=none",0.0),("preserveAspectRatio=none width=40",0.0),("preserveAspectRatio=none width=40 height=20",2.0)] {
-        let d = html.parse("<svg viewBox='0 0 200 50' ${c.0}></svg>",html.Options {})
+        let d = html5.parse("<svg viewBox='0 0 200 50' ${c.0}></svg>",html5.Options {})
         let pic: paint.Picture = .Vector(d.clone())
         let s = pic.natural()
         complete_svg_size(d,mut s)

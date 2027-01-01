@@ -6,7 +6,7 @@ pub struct TextDecoder {
     pub fatal: bool = false
     pub ignore_bom: bool = false
     pub seen: bool = false
-    pub decoder: Option<html.Decoder> = .None
+    pub decoder: Option<html5.Decoder> = .None
 }
 
 priv fn source_bytes(mut rt: js.Runtime, v: js.Value) -> Vec<u8> fails { js.Throw } {
@@ -30,7 +30,7 @@ pub fn TextEncoder_encode_into(mut rt: js.Runtime, s: str, dest: js.Value) -> Te
 }
 
 priv fn decoder_init(mut rt: js.Runtime, label: str, options: TextDecoderOptions) -> TextDecoder fails { js.Throw } {
-    let name = html.encoding_name(label) ?? "replacement"
+    let name = html5.encoding_name(label) ?? "replacement"
     if name == "replacement" { fail rt.range_error("The encoding label provided ('$label') is invalid.") }
     TextDecoder { label: std.text.ascii_lower_str(name), fatal: options.fatal, ignore_bom: options.ignore_bom }
 }
@@ -45,7 +45,7 @@ pub fn TextDecoder_ignore_bom(rt: js.Runtime, this: Handle) -> bool { rt.host.sl
 priv fn decoder_chunk(mut state: TextDecoder, b: [u8], stream: bool) -> Option<str> {
     let d = match move std.mem.replace(mut state.decoder, .None) {
         .Some(x) => move x
-        .None => html.Decoder.for_label(state.label)
+        .None => html5.Decoder.for_label(state.label)
     }
     let out: str = ""
     d.push(b, !stream, mut out)

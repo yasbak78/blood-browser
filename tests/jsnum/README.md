@@ -1,6 +1,6 @@
 # JS numeric and data built-ins
 
-Run from the checkout root with Blood 0.0.21 and Node 24. The engine is Blood only.
+Run from the checkout root with Blood 0.0.28 and Node 24. The engine is Blood only.
 Node generates the reference answers; it is not linked or invoked by the engine.
 
 ## Pure algorithms

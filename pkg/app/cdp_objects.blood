@@ -217,7 +217,7 @@ priv fn by_value(mut rt: js.Runtime, v: js.Value, mut out: std.bytes.Bytes, dept
     most = std.num.max(most, depth)
     if depth > 1000 || out.len() > 536_870_912 { fail cdp_fail("Object reference chain is too long") }
     if v.is_string() { std.json.push_str(mut out, rt.to_utf8(v)); return }
-    if v.is_number() { let x = v.as_num(); out.push_str(if x.is_finite() { num(x) } else { "null" }); return }
+    if v.is_number() { let x = v.as_num(); if x.is_finite() { push_num(mut out, x) } else { out.push_str("null") }; return }
     if v.is_bool() { out.push_str(if v == js.TRUE { "true" } else { "false" }); return }
     if v.is_bigint() || v.is_symbol() { fail cdp_fail("Object couldn't be returned by value") }
     if !v.is_object() { out.push_str("null"); return }

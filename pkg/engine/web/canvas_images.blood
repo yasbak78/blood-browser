@@ -65,7 +65,7 @@ priv fn cv_source(mut rt: js.Runtime, value: js.Value, extended: bool) -> ImageB
         let bytes = rt.host.slots.blob.at[r.ix].data.clone()
         let images = paint.Images.new()
         if rt.host.slots.blob.at[r.ix].mime == "image/svg+xml" || sniff(bytes) == "image/svg+xml" {
-            images.items.push(.Vector(html.parse(bytes,html.Options { charset:"utf-8" })))
+            images.items.push(.Vector(html5.parse(bytes,html5.Options { charset:"utf-8" })))
         } else { images.items.push(paint.probe(move bytes)) }
         out.bm = paint.picture_bitmap(mut rt.host.db,images,0) ?? raster.Bitmap.new(0,0)
     } else if r.cls == CLS_HTML_IMAGE_ELEMENT || r.cls == CLS_SVG_IMAGE_ELEMENT || r.cls == CLS_HTML_VIDEO_ELEMENT {

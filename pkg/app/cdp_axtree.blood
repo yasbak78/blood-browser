@@ -13,7 +13,7 @@ priv struct AxItem {
     about: str = ""
     /// `value` as JSON with its type, "" for none.
     value: str = ""
-    props: Vec<str> = []
+    props: str = ""
     /// Why it's ignored: "" for one that isn't, "-" without a reason.
     ignored: str = ""
     kids: Vec<u32> = []
@@ -40,9 +40,35 @@ priv struct AxPlace { up: u32 = NONE_IX, editable: u8 = 0, button: bool = false,
 
 priv const AX_NODES: u64 = 500_000
 
-priv fn ax_prop(name: str, kind: str, value: str) -> str { "{\"name\":\"$name\",\"value\":{\"type\":\"$kind\",\"value\":$value}}" }
-priv fn ax_flag(name: str, on: bool) -> str { ax_prop(name, "boolean", if on { "true" } else { "false" }) }
-priv fn ax_state(name: str, on: bool) -> str { ax_prop(name, "booleanOrUndefined", if on { "true" } else { "false" }) }
+priv fn push_ax_prop(mut out: std.bytes.Bytes, name: str, kind: str, value: str) {
+    if !out.is_empty() { out.push_byte(',') }
+    out.push_str("{\"name\":\"")
+    out.push_str(name)
+    out.push_str("\",\"value\":{\"type\":\"")
+    out.push_str(kind)
+    out.push_str("\",\"value\":")
+    out.push_str(value)
+    out.push_str("}}")
+}
+
+priv fn push_ax_prop_str(mut out: std.bytes.Bytes, name: str, kind: str, value: str) {
+    if !out.is_empty() { out.push_byte(',') }
+    out.push_str("{\"name\":\"")
+    out.push_str(name)
+    out.push_str("\",\"value\":{\"type\":\"")
+    out.push_str(kind)
+    out.push_str("\",\"value\":")
+    std.json.push_str(mut out, value)
+    out.push_str("}}")
+}
+
+priv fn push_ax_flag(mut out: std.bytes.Bytes, name: str, on: bool) {
+    push_ax_prop(mut out, name, "boolean", if on { "true" } else { "false" })
+}
+
+priv fn push_ax_state(mut out: std.bytes.Bytes, name: str, on: bool) {
+    push_ax_prop(mut out, name, "booleanOrUndefined", if on { "true" } else { "false" })
+}
 
 priv fn AxMaker.add(mut m: AxMaker, move x: AxItem, at: AxPlace) -> u32 {
     let ix = m.items.len().to_u32()
@@ -53,7 +79,11 @@ priv fn AxMaker.add(mut m: AxMaker, move x: AxItem, at: AxPlace) -> u32 {
     ix
 }
 
-priv fn editable_prop(e: u8) -> Vec<str> { if e == 0 { [] } else { [ax_prop("editable", "token", if e == 2 { "\"richtext\"" } else { "\"plaintext\"" })] } }
+priv fn editable_prop(e: u8) -> str {
+    if e == 0 { "" }
+    else if e == 2 { "{\"name\":\"editable\",\"value\":{\"type\":\"token\",\"value\":\"richtext\"}}" }
+    else { "{\"name\":\"editable\",\"value\":{\"type\":\"token\",\"value\":\"plaintext\"}}" }
+}
 
 /// Text and the boxes of its lines.
 priv fn AxMaker.text(mut m: AxMaker, id: i64, node: base.NodeId, text: str, lines: [str], at: AxPlace) {
@@ -111,71 +141,81 @@ priv fn ax_chosen(h: web.Host, l: AxLabels, n: base.NodeId) -> bool {
 /// The value and the properties of an element, in the order Chrome gives them.
 priv fn AxMaker.describe(mut m: AxMaker, h: web.Host, n: base.NodeId, role: str, at: AxPlace, editable: u8, named: bool, mut x: AxItem) {
     let d: view dom.Document = h.doc
-    let tag = tag_of(d, n)
-    let kind = lower_ascii(attr_text(d, n, "type"))
+    let tag = tag_view(d, n)
+    let has_aria = node_has_aria_with(h, m.labels, n)
+    let kind = if tag == "input" || tag == "button" { lower_ascii(cached_attr_view(d, m.labels, n, m.labels.a_type, "type") ?? "") } else { "" }
     let control = tag is "input" | "button" | "select" | "textarea" | "output" | "object" | "fieldset"
     // Text can be written into it.
-    let written = ax_typed(d, n)
+    let written = ax_typed(d, m.labels, n)
     // Reading metadata does not provide a playback decoder.
     let unplayable = tag is "video" | "audio"
     let given = ax_given(h, m.labels, n) != ""
-    let off = ax_off(h, n) || unplayable || tag is "object" | "embed" && attr_text(d, n, "src") == ""
+    let off = ax_off(h, n) || unplayable || tag is "object" | "embed" && (cached_attr_view(d, m.labels, n, m.labels.a_src, "src") ?? "") == ""
     let field = m.controls.get_view(n.ix)
     let held = if field is .Some(f) { f.value.clone() } else { "" }
     let broken = if field is .Some(f) { f.bad } else { false }
-    let out: Vec<str> = []
+    let out = std.bytes.Bytes.new()
     // Live regions, by role or by attribute.
-    let live = aria_text(h, n, "aria-live")
+    let live = if has_aria { aria_text(h, n, "aria-live") } else { "" }
     if live == "" { live = if role == "alert" { "assertive" } else if role is "status" | "log" { "polite" } else { "" } }
     if live != "" && live != "off" {
-        out.push(ax_prop("live", "token", q(live)))
-        let atomic = aria_text(h, n, "aria-atomic")
-        out.push(ax_flag("atomic", if atomic != "" { atomic == "true" } else { role is "alert" | "status" }))
-        let rel = aria_text(h, n, "aria-relevant")
-        out.push(ax_prop("relevant", "tokenList", q(if rel != "" { rel } else { "additions text" })))
+        push_ax_prop_str(mut out, "live", "token", live)
+        let atomic = if has_aria { aria_text(h, n, "aria-atomic") } else { "" }
+        push_ax_flag(mut out, "atomic", if atomic != "" { atomic == "true" } else { role is "alert" | "status" })
+        let rel = if has_aria { aria_text(h, n, "aria-relevant") } else { "" }
+        push_ax_prop_str(mut out, "relevant", "tokenList", if rel != "" { rel } else { "additions text" })
     }
-    if off { out.push(ax_flag("disabled", true)) }
-    if control || aria_text(h, n, "aria-invalid") != "" { out.push(ax_prop("invalid", "token", if ax_invalid(h, n, broken, held) { "\"true\"" } else { "\"false\"" })) }
-    if web.takes_focus(d, n) && !(tag is "iframe" | "frame" | "object" | "embed") && !(tag == "a" && editable != 0 && attr_of(d, n, "tabindex").is_none()) || role == "option" && tag == "option" && !web.is_off(d, n) { out.push(ax_state("focusable", true)) }
-    if d.at(n).flags & dom.F_FOCUS != 0 { out.push(ax_state("focused", true)) }
-    for e in editable_prop(editable) { out.push(e.clone()) }
-    let readonly = written && attr_of(d, n, "readonly").is_some() || aria_text(h, n, "aria-readonly") == "true"
-    if role is "textbox" | "searchbox" | "spinbutton" | "slider" | "ColorWell" | "Date" | "DateTime" | "InputTime" | "separator" | "scrollbar" && !off && !readonly || role == "combobox" && (written || tag == "input" && kind is "date" | "month" | "week" | "time" | "datetime-local") { out.push(ax_state("settable", true)) }
-    let auto = if role is "textbox" | "searchbox" || tag == "input" { aria_text(h, n, "aria-autocomplete") } else { "" }
-    if auto == "" && tag == "input" && role is "combobox" | "slider" | "ColorWell" && attr_of(d, n, "list").is_some() { auto = "list" }
-    if auto is "inline" | "list" | "both" { out.push(ax_prop("autocomplete", "token", q(auto))) }
-    let pop = aria_text(h, n, "aria-haspopup")
+    if off { push_ax_flag(mut out, "disabled", true) }
+    if control || has_aria && aria_text(h, n, "aria-invalid") != "" { push_ax_prop(mut out, "invalid", "token", if ax_invalid(h, m.labels, n, broken, held) { "\"true\"" } else { "\"false\"" }) }
+    if ax_takes_focus(d, m.labels, n) && !(tag is "iframe" | "frame" | "object" | "embed") && !(tag == "a" && editable != 0 && !has_cached_attr(d, m.labels, n, m.labels.a_tabindex, "tabindex")) || role == "option" && tag == "option" && !web.is_off(d, n) { push_ax_state(mut out, "focusable", true) }
+    if d.at(n).flags & dom.F_FOCUS != 0 { push_ax_state(mut out, "focused", true) }
+    if editable != 0 {
+        if !out.is_empty() { out.push_byte(',') }
+        out.push_str(editable_prop(editable))
+    }
+    let readonly = written && has_cached_attr(d, m.labels, n, m.labels.a_readonly, "readonly") || has_aria && aria_text(h, n, "aria-readonly") == "true"
+    if role is "textbox" | "searchbox" | "spinbutton" | "slider" | "ColorWell" | "Date" | "DateTime" | "InputTime" | "separator" | "scrollbar" && !off && !readonly || role == "combobox" && (written || tag == "input" && kind is "date" | "month" | "week" | "time" | "datetime-local") { push_ax_state(mut out, "settable", true) }
+    let auto = if has_aria && (role is "textbox" | "searchbox" || tag == "input") { aria_text(h, n, "aria-autocomplete") } else { "" }
+    if auto == "" && tag == "input" && role is "combobox" | "slider" | "ColorWell" && has_cached_attr(d, m.labels, n, m.labels.a_list, "list") { auto = "list" }
+    if auto is "inline" | "list" | "both" { push_ax_prop_str(mut out, "autocomplete", "token", auto) }
+    let pop = if has_aria { aria_text(h, n, "aria-haspopup") } else { "" }
     if pop is "" | "false" { pop = if role == "combobox" && tag == "select" { "menu" } else if role == "combobox" { "listbox" } else { "" } }
-    if pop != "" && pop != "false" { out.push(ax_prop("hasPopup", "token", q(if pop == "true" { "menu" } else { pop }))) }
+    if pop != "" && pop != "false" { push_ax_prop_str(mut out, "hasPopup", "token", if pop == "true" { "menu" } else { pop }) }
     if role == "heading" {
-        out.push(ax_prop("level", "integer", "${ax_level(h, n)}"))
+        push_ax_prop(mut out, "level", "integer", "${ax_level(h, n)}")
     } else if role is "listitem" | "treeitem" | "row" | "comment" {
-        let level = std.num.parse_u64(aria_text(h, n, "aria-level")) ?? (if role == "listitem" { if at.lists > 0 { at.lists } else { 1 } } else if role == "treeitem" { at.items + 1 } else if role == "comment" { 1 } else { 0 }).to_u64()
-        if level > 0 { out.push(ax_prop("level", "integer", "$level")) }
+        let fallback = (if role == "listitem" { if at.lists > 0 { at.lists } else { 1 } } else if role == "treeitem" { at.items + 1 } else if role == "comment" { 1 } else { 0 }).to_u64()
+        let level = if has_aria { std.num.parse_u64(aria_text(h, n, "aria-level")) ?? fallback } else { fallback }
+        if level > 0 {
+            if !out.is_empty() { out.push_byte(',') }
+            out.push_str("{\"name\":\"level\",\"value\":{\"type\":\"integer\",\"value\":")
+            out.push_u64(level)
+            out.push_str("}}")
+        }
     }
-    if role is "grid" | "treegrid" | "listbox" | "tree" | "tablist" { out.push(ax_flag("multiselectable", aria_text(h, n, "aria-multiselectable") == "true" || tag == "select" && attr_of(d, n, "multiple").is_some())) }
-    let turn = aria_text(h, n, "aria-orientation")
+    if role is "grid" | "treegrid" | "listbox" | "tree" | "tablist" { push_ax_flag(mut out, "multiselectable", has_aria && aria_text(h, n, "aria-multiselectable") == "true" || tag == "select" && has_cached_attr(d, m.labels, n, m.labels.a_multiple, "multiple")) }
+    let turn = if has_aria && (role is "combobox" | "menu" | "menubar" | "separator" | "toolbar" | "listbox" | "tree" | "radiogroup" | "scrollbar" | "slider" | "tablist" | "treegrid") { aria_text(h, n, "aria-orientation") } else { "" }
     if !(role is "combobox" | "menu" | "menubar" | "separator" | "toolbar" | "listbox" | "tree" | "radiogroup" | "scrollbar" | "slider" | "tablist" | "treegrid") { turn = "" }
     else if !(turn is "horizontal" | "vertical") { turn = if role is "slider" | "separator" | "menubar" | "toolbar" | "tablist" { "horizontal" } else if role is "scrollbar" | "listbox" | "menu" | "tree" { "vertical" } else { "" } }
-    if turn is "horizontal" | "vertical" { out.push(ax_prop("orientation", "token", q(turn))) }
-    if role == "textbox" { out.push(ax_flag("multiline", aria_text(h, n, "aria-multiline") == "true" && tag != "input" || tag == "textarea" || editable != 0 && tag != "input")) }
-    if role is "textbox" | "grid" | "treegrid" | "gridcell" | "columnheader" | "rowheader" { out.push(ax_flag("readonly", readonly && !off)) }
-    if ax_required(h, n, role) is .Some(on) { out.push(ax_flag("required", on)) }
+    if turn is "horizontal" | "vertical" { push_ax_prop_str(mut out, "orientation", "token", turn) }
+    if role == "textbox" { push_ax_flag(mut out, "multiline", has_aria && aria_text(h, n, "aria-multiline") == "true" && tag != "input" || tag == "textarea" || editable != 0 && tag != "input") }
+    if role is "textbox" | "grid" | "treegrid" | "gridcell" | "columnheader" | "rowheader" { push_ax_flag(mut out, "readonly", readonly && !off) }
+    if ax_required(h, n, role) is .Some(on) { push_ax_flag(mut out, "required", on) }
     let text = ""
     match role {
         "slider" | "spinbutton" | "scrollbar" | "progressbar" | "meter" | "separator" => {
             let native = tag is "input" | "progress" | "meter"
-            let now = ax_number(aria_text(h, n, "aria-valuenow"))
+            let now: Option<f64> = if has_aria { ax_number(aria_text(h, n, "aria-valuenow")) } else { .None }
             if now is .None && native { now = ax_number(if tag == "input" { held } else { attr_text(d, n, "value") }) }
             let low = ax_measure(h, n, native, "min", "aria-valuemin") ?? 0.0
             let high = ax_measure(h, n, native, "max", "aria-valuemax") ?? (if role == "spinbutton" { 0.0 } else if tag is "progress" | "meter" { 1.0 } else { 100.0 })
             if now is .None { if role is "slider" | "scrollbar" { now = .Some((low + high) / 2.0) } else if role == "separator" { now = .Some((low + high) / 2.0) } else if role == "meter" || role == "spinbutton" && !native { now = .Some(low) } }
             // A line that divides has a value once it can be moved.
-            if role != "separator" || web.takes_focus(d, n) && tag != "hr" {
+            if role != "separator" || ax_takes_focus(d, m.labels, n) && tag != "hr" {
                 if now is .Some(v) { x.value = "{\"type\":\"number\",\"value\":${num(v.to_f32().to_f64())}}" }
-                out.push(ax_prop("valuemin", "number", num(low)))
-                out.push(ax_prop("valuemax", "number", num(high)))
-                out.push(ax_prop("valuetext", "string", q(if tag == "input" { held } else { "" })))
+                push_ax_prop(mut out, "valuemin", "number", num(low))
+                push_ax_prop(mut out, "valuemax", "number", num(high))
+                push_ax_prop_str(mut out, "valuetext", "string", if tag == "input" { held } else { "" })
             }
         }
         "textbox" | "searchbox" | "combobox" | "ColorWell" | "Date" | "DateTime" | "InputTime" => text = if kind == "password" { dots(held) } else { held.clone() }
@@ -183,59 +223,97 @@ priv fn AxMaker.describe(mut m: AxMaker, h: web.Host, n: base.NodeId, role: str,
         _ => {}
     }
     if tag == "select" && !(ax_native(h, m.labels, n) == "listbox") { let seen: Set<u32> = Set.new(); text = ax_held(h, m.labels, mut m.lines, n, role, AxAsk {}, mut seen) }
-    if text == "" && !control && (editable != 0 && web.editable_region(d, n) == n || role is "textbox" | "searchbox" || role == "combobox" && web.takes_focus(d, n)) { text = web.inner_text_now(h, n) }
+    if text == "" && !control && (editable != 0 && ax_editable_region(d, m.labels, n) == n || role is "textbox" | "searchbox" || role == "combobox" && ax_takes_focus(d, m.labels, n)) { text = web.inner_text_now(h, n) }
     if tag == "textarea" { text = held.clone() }
     if text != "" { x.value = "{\"type\":\"string\",\"value\":${q(text)}}" }
     let checked = ax_checked(h, n, role)
-    if checked != "" { out.push(ax_prop("checked", "tristate", q(checked))) }
+    if checked != "" { push_ax_prop_str(mut out, "checked", "tristate", checked) }
     let pressed = ax_pressed(h, n, role)
-    if pressed != "" { out.push(ax_prop("pressed", "tristate", q(pressed))) }
+    if pressed != "" { push_ax_prop_str(mut out, "pressed", "tristate", pressed) }
     let open = ax_expanded(h, n, role)
-    if open != "" { out.push(ax_state("expanded", open == "true")) }
-    if ax_selected(h, m.labels, n, role, off) is .Some(on) { out.push(ax_state("selected", on)) }
-    if role is "dialog" | "alertdialog" { out.push(ax_flag("modal", aria_text(h, n, "aria-modal") == "true")) }
-    let to = if role == "link" { attr_of(d, n, "href") ?? xlink_text(d, n, "href") } else if tag == "img" && role == "image" { attr_text(d, n, "src") } else { "" }
-    let url = if to != "" || role == "link" && attr_of(d, n, "href").is_some() { web.resolve(d, to) ?? "" } else { "" }
-    if url != "" || role == "link" && attr_of(d, n, "href").is_some() { out.push(ax_prop("url", "string", q(url))) }
-    if aria_text(h, n, "aria-busy") == "true" { out.push(ax_prop("busy", "boolean", "1")) }
-    let keys = aria_text(h, n, "aria-keyshortcuts")
-    if keys == "" && attr_text(d, n, "accesskey") != "" { keys = "Alt+${attr_text(d, n, "accesskey")}" }
-    if keys != "" { out.push(ax_prop("keyshortcuts", "string", q(keys))) }
-    let said = aria_text(h, n, "aria-roledescription").trim()
-    if said != "" && (role != "generic" || tag == "section") { out.push(ax_prop("roledescription", "string", q(said))) }
+    if open != "" { push_ax_state(mut out, "expanded", open == "true") }
+    if ax_selected(h, m.labels, n, role, off) is .Some(on) { push_ax_state(mut out, "selected", on) }
+    if role is "dialog" | "alertdialog" { push_ax_flag(mut out, "modal", has_aria && aria_text(h, n, "aria-modal") == "true") }
+    if role == "link" || (tag == "img" && role == "image") {
+        let to = if role == "link" { if cached_attr_view(d, m.labels, n, m.labels.a_href, "href") is .Some(v) { base.own(v) } else { xlink_text(d, n, "href") } } else { base.own(cached_attr_view(d, m.labels, n, m.labels.a_src, "src") ?? "") }
+        let has_href = role == "link" && has_cached_attr(d, m.labels, n, m.labels.a_href, "href")
+        let url = if to != "" || has_href { web.resolve(d, to) ?? "" } else { "" }
+        if url != "" || has_href { push_ax_prop_str(mut out, "url", "string", url) }
+    }
+    if has_aria && aria_text(h, n, "aria-busy") == "true" { push_ax_prop(mut out, "busy", "boolean", "1") }
+    let keys = if has_aria { aria_text(h, n, "aria-keyshortcuts") } else { "" }
+    if keys == "" && (cached_attr_view(d, m.labels, n, m.labels.a_accesskey, "accesskey") ?? "") != "" { keys = "Alt+${cached_attr_view(d, m.labels, n, m.labels.a_accesskey, "accesskey") ?? ""}" }
+    if keys != "" { push_ax_prop_str(mut out, "keyshortcuts", "string", keys) }
+    if has_aria {
+        let said = aria_text(h, n, "aria-roledescription").trim()
+        if said != "" && (role != "generic" || tag == "section") { push_ax_prop_str(mut out, "roledescription", "string", said) }
+    }
     if tag == "select" && role == "listbox" {
         // The option chosen.
         for i in 0..web.HTMLSelectElement_length(d, n) {
             let o = web.HTMLSelectElement_item(d, n, i)
-            if web.HTMLOptionElement_selected(d, o) { out.push("{\"name\":\"activedescendant\",\"value\":{\"type\":\"idref\",\"relatedNodes\":[{\"backendDOMNodeId\":${node_number(h.at, o)}}]}}"); break }
+            if web.HTMLOptionElement_selected(d, o) {
+                if !out.is_empty() { out.push_byte(',') }
+                out.push_str("{\"name\":\"activedescendant\",\"value\":{\"type\":\"idref\",\"relatedNodes\":[{\"backendDOMNodeId\":")
+                out.push_u64(node_number(h.at, o))
+                out.push_str("}]}}")
+                break
+            }
         }
     }
-    for r in [("activedescendant", "aria-activedescendant"), ("controls", "aria-controls"), ("describedby", "aria-describedby"), ("errormessage", "aria-errormessage"), ("details", "aria-details"), ("labelledby", "aria-labelledby"), ("owns", "aria-owns"), ("flowto", "aria-flowto")] {
-        // Nothing is named by what says nothing.
-        let one = if r.0 == "labelledby" && !named { "" } else { ax_related(h, n, r.0, r.1) }
-        if one != "" { out.push(one) }
-        else if r.0 == "labelledby" && aria_text(h, n, "aria-label") == "" {
-            let list: Vec<base.NodeId> = []
-            if (control || tag is "meter" | "progress") && m.labels.of.get_view(n.ix) is .Some(given) { for i in 0..given.len() { list.push(given[i]) } }
-            if tag is "fieldset" | "table" { let k = ax_part(d, n, if tag == "table" { "caption" } else { "legend" }); if k.is_some() && !ax_hidden_up(h, k) && editable == 0 { list.push(k) } }
-            if list.is_empty() { continue }
-            let parts: Vec<str> = []
-            for k in list { let own = attr_text(d, k, "id"); parts.push("{\"backendDOMNodeId\":${node_number(h.at, k)}${if own != "" { ",\"idref\":${q(own)}" } else { "" }}}") }
-            out.push("{\"name\":\"labelledby\",\"value\":{\"type\":\"nodeList\",\"relatedNodes\":[${std.text.join(parts, ",")}]}}")
+    if has_aria {
+        for r in [("activedescendant", "aria-activedescendant"), ("controls", "aria-controls"), ("describedby", "aria-describedby"), ("errormessage", "aria-errormessage"), ("details", "aria-details"), ("labelledby", "aria-labelledby"), ("owns", "aria-owns"), ("flowto", "aria-flowto")] {
+            // Nothing is named by what says nothing.
+            let one = if r.0 == "labelledby" && !named { "" } else { ax_related(h, n, r.0, r.1) }
+            if one != "" { if !out.is_empty() { out.push_byte(',') }; out.push_str(one) }
+            else if r.0 == "labelledby" && aria_text(h, n, "aria-label") == "" {
+                let list: Vec<base.NodeId> = []
+                if (control || tag is "meter" | "progress") && m.labels.of.get_view(n.ix) is .Some(given) { for i in 0..given.len() { list.push(given[i]) } }
+                if tag is "fieldset" | "table" { let k = ax_part(d, n, if tag == "table" { "caption" } else { "legend" }); if k.is_some() && !ax_hidden_up(h, k) && editable == 0 { list.push(k) } }
+                if list.is_empty() { continue }
+                if !out.is_empty() { out.push_byte(',') }
+                out.push_str("{\"name\":\"labelledby\",\"value\":{\"type\":\"nodeList\",\"relatedNodes\":[")
+                for li in 0..list.len() {
+                    if li > 0 { out.push_byte(',') }
+                    let k = list[li]
+                    out.push_str("{\"backendDOMNodeId\":")
+                    out.push_u64(node_number(h.at, k))
+                    if d.at(k).id != base.NO_ATOM { out.push_str(",\"idref\":"); std.json.push_str(mut out, d.atoms.text(d.at(k).id)) }
+                    out.push_byte('}')
+                }
+                out.push_str("]}}")
+            }
+        }
+    } else if control || tag is "meter" | "progress" | "fieldset" | "table" {
+        let list: Vec<base.NodeId> = []
+        if (control || tag is "meter" | "progress") && m.labels.of.get_view(n.ix) is .Some(given) { for i in 0..given.len() { list.push(given[i]) } }
+        if tag is "fieldset" | "table" { let k = ax_part(d, n, if tag == "table" { "caption" } else { "legend" }); if k.is_some() && !ax_hidden_up(h, k) && editable == 0 { list.push(k) } }
+        if !list.is_empty() {
+            if !out.is_empty() { out.push_byte(',') }
+            out.push_str("{\"name\":\"labelledby\",\"value\":{\"type\":\"nodeList\",\"relatedNodes\":[")
+            for li in 0..list.len() {
+                if li > 0 { out.push_byte(',') }
+                let k = list[li]
+                out.push_str("{\"backendDOMNodeId\":")
+                out.push_u64(node_number(h.at, k))
+                if d.at(k).id != base.NO_ATOM { out.push_str(",\"idref\":"); std.json.push_str(mut out, d.atoms.text(d.at(k).id)) }
+                out.push_byte('}')
+            }
+            out.push_str("]}}")
         }
     }
-    x.props = move out
+    if !out.is_empty() { x.props = out.to_str() ?? "" }
 }
 
 /// A field that text can be typed into.
-priv fn ax_typed(d: dom.Document, n: base.NodeId) -> bool {
-    let tag = tag_of(d, n)
-    tag == "textarea" || tag == "input" && !(lower_ascii(attr_text(d, n, "type")) is "checkbox" | "radio" | "range" | "color" | "date" | "month" | "week" | "time" | "datetime-local" | "file" | "submit" | "button" | "reset" | "image" | "hidden")
+priv fn ax_typed(d: dom.Document, l: AxLabels, n: base.NodeId) -> bool {
+    let tag = tag_view(d, n)
+    tag == "textarea" || tag == "input" && !(lower_ascii(cached_attr_view(d, l, n, l.a_type, "type") ?? "") is "checkbox" | "radio" | "range" | "color" | "date" | "month" | "week" | "time" | "datetime-local" | "file" | "submit" | "button" | "reset" | "image" | "hidden")
 }
 
 priv fn AxMaker.area(mut m: AxMaker, h: web.Host, n: base.NodeId, at: AxPlace) {
     let role = ax_role(h, m.labels, n)
-    let said = ax_name_indexed(h, m.labels, mut m.lines, n)
+    let said = ax_name_role(h, m.labels, mut m.lines, n, role)
     let x = AxItem { id: node_number(h.at, n).to_i64(), node: n, name: ax_told(said), about: ax_description_indexed(h, m.labels, mut m.lines, n, said) }
     m.describe(h, n, role, at, 0, said.from is .Label, mut x)
     x.role = move role
@@ -260,9 +338,15 @@ priv fn AxMaker.walk(mut m: AxMaker, h: web.Host, n: base.NodeId, move at: AxPla
     let id = node_number(h.at, n).to_i64()
     if d.at(n).kind is .Text {
         let lines = web.shown_lines_indexed(h, n, mut m.lines)
-        if lines.is_empty() && web.collapse(d.at(n).text) != "" && ax_in_canvas(d, n) { m.text(id, n, web.collapse(d.at(n).text), [], at); return }
-        if lines.is_empty() || web.collapse(d.at(n).text) == "" && !(at.editable != 0) { return }
+        if lines.is_empty() {
+            if m.labels.has_canvas && has_non_ws(d.at(n).text) && ax_in_canvas(d, n) {
+                m.text(id, n, web.collapse(d.at(n).text), [], at)
+            }
+            return
+        }
+        if at.editable == 0 && !has_non_ws(d.at(n).text) { return }
         if at.unsaid != 0 { let _ = m.add(AxItem { id, node: n, ignored: if at.unsaid == 1 { "presentationalRole" } else { "-" } }, at) }
+        else if lines.len() == 1 { m.text(id, n, lines[0], lines, at) }
         else { m.text(id, n, std.text.join(lines, ""), lines, at) }
         return
     }
@@ -272,8 +356,8 @@ priv fn AxMaker.walk(mut m: AxMaker, h: web.Host, n: base.NodeId, move at: AxPla
         return
     }
     if !(d.at(n).kind is .Element) { return }
-    let tag = tag_of(d, n)
-    if tag is "head" | "script" | "style" | "template" | "noscript" | "datalist" | "map" | "area" | "basefont" || tag == "embed" && attr_text(d, n, "src") == "" || aria_text(h, n, "aria-hidden") == "true" || attr_of(d, n, "inert").is_some() { return }
+    let tag = tag_view(d, n)
+    if tag is "head" | "script" | "style" | "template" | "noscript" | "datalist" | "map" | "area" | "basefont" || tag == "embed" && (cached_attr_view(d, m.labels, n, m.labels.a_src, "src") ?? "") == "" || node_has_aria_with(h, m.labels, n) && aria_text(h, n, "aria-hidden") == "true" || has_cached_attr(d, m.labels, n, m.labels.a_inert, "inert") { return }
     let s = css.style_id(h.view.styles, n, .None)
     // Options aren't laid out.
     let listed = tag is "option" | "optgroup"
@@ -286,7 +370,7 @@ priv fn AxMaker.walk(mut m: AxMaker, h: web.Host, n: base.NodeId, move at: AxPla
         if m.refers.contains(n.ix) {
             at.up = m.add(AxItem { id, node: n, ignored: "notRendered" }, at)
             let k = d.at(n).first
-            while k.is_some() { if d.at(k).kind is .Text && web.collapse(d.at(k).text) != "" { let _ = m.add(AxItem { id: node_number(h.at, k).to_i64(), node: k, ignored: "notRendered" }, at) }; k = d.at(k).next }
+            while k.is_some() { if d.at(k).kind is .Text && has_non_ws(d.at(k).text) { let _ = m.add(AxItem { id: node_number(h.at, k).to_i64(), node: k, ignored: "notRendered" }, at) }; k = d.at(k).next }
         }
         return
     }
@@ -301,16 +385,22 @@ priv fn AxMaker.walk(mut m: AxMaker, h: web.Host, n: base.NodeId, move at: AxPla
         let t = h.view.styles.pool[s].text
         if t < h.view.styles.texts.len() && !(h.view.styles.texts[t].visibility is .Visible) {
             // Something in it may be visible again.
-            for k in web.flat_children(h, n) { if d.at(k).kind is .Element { m.walk(h, k, at) } }
+            if d.at(n).shadow.is_none() && d.at(n).name == base.atom.SLOT {
+                for k in web.flat_children(h, n) { if d.at(k).kind is .Element { m.walk(h, k, at) } }
+            } else {
+                let root_k = if d.at(n).shadow.is_some() { d.at(n).shadow } else { n }
+                let k = d.at(root_k).first
+                while k.is_some() { if d.at(k).kind is .Element { m.walk(h, k, at) }; k = d.at(k).next }
+            }
             return
         }
     }
     let role = ax_role(h, m.labels, n)
     // Text of a page that can be edited, and of the regions in it that can.
     let editable = at.editable
-    if ax_typed(d, n) { editable = 1 }
+    if ax_typed(d, m.labels, n) { editable = 1 }
     else {
-        let host = web.editable_region(d, n)
+        let host = ax_editable_region(d, m.labels, n)
         editable = if host.is_none() { 0 } else if lower_ascii(attr_text(d, host, "contenteditable")) == "plaintext-only" { 1 } else { 2 }
     }
     let reason = if listed { if role == "none" { "drop" } else { "" } } else { ax_left_out(h, m.labels, n, role, at.button) }
@@ -324,7 +414,7 @@ priv fn AxMaker.walk(mut m: AxMaker, h: web.Host, n: base.NodeId, move at: AxPla
     if reason != "drop" {
         let x = AxItem { id, node: n }
         if reason != "" { x.ignored = reason } else {
-            let said = ax_name_indexed(h, m.labels, mut m.lines, n)
+            let said = ax_name_role(h, m.labels, mut m.lines, n, role)
             x.name = ax_told(said)
             x.about = ax_description_indexed(h, m.labels, mut m.lines, n, said)
             m.describe(h, n, role, at, if role == "image" && editable != 0 { 1 } else { editable }, said.from is .Label, mut x)
@@ -391,8 +481,17 @@ priv fn AxMaker.walk(mut m: AxMaker, h: web.Host, n: base.NodeId, move at: AxPla
         let sign = m.add(AxItem { id: 0, ignored: "presentationalRole" }, inner)
         let _ = m.add(AxItem { id: 0, ignored: "presentationalRole" }, AxPlace { up: sign })
     }
-    for k in web.flat_children(h, n) { if !m.labels.owner.contains(k.ix) { m.walk(h, k, inner) } }
-    for k in ax_owned(h, m.labels, n) { m.walk(h, k, inner) }
+    if d.at(n).shadow.is_none() && d.at(n).name == base.atom.SLOT {
+        for k in web.flat_children(h, n) { if m.labels.owner.is_empty() || !m.labels.owner.contains(k.ix) { m.walk(h, k, inner) } }
+    } else {
+        let root_k = if d.at(n).shadow.is_some() { d.at(n).shadow } else { n }
+        let k = d.at(root_k).first
+        while k.is_some() {
+            if m.labels.owner.is_empty() || !m.labels.owner.contains(k.ix) { m.walk(h, k, inner) }
+            k = d.at(k).next
+        }
+    }
+    if !m.labels.owner.is_empty() { for k in ax_owned(h, m.labels, n) { m.walk(h, k, inner) } }
     m.generated(web.generated_text(h, n, .After).text, inner)
 }
 
@@ -412,28 +511,91 @@ priv fn ax_title(h: web.Host) -> str {
 priv fn ax_controls(mut p: web.Page, doc: u32) -> Map<u32, AxControl> {
     let out: Map<u32, AxControl> = Map.new()
     let h = p.open_heap(doc) ?? return out
-    for i in 0..p.runtimes[h.ix].host.doc.nodes.len() {
+    let a_input = p.runtimes[h.ix].host.doc.atoms.find("input") ?? base.NO_ATOM
+    let a_textarea = p.runtimes[h.ix].host.doc.atoms.find("textarea") ?? base.NO_ATOM
+    let a_select = p.runtimes[h.ix].host.doc.atoms.find("select") ?? base.NO_ATOM
+    let a_button = p.runtimes[h.ix].host.doc.atoms.find("button") ?? base.NO_ATOM
+    let a_type = p.runtimes[h.ix].host.doc.atoms.find("type") ?? base.NO_ATOM
+    if a_input == base.NO_ATOM && a_textarea == base.NO_ATOM && a_select == base.NO_ATOM && a_button == base.NO_ATOM {
+        p.close_heap(h)
+        return out
+    }
+    let total = p.runtimes[h.ix].host.doc.nodes.len()
+    for i in 0..total {
         let n = base.NodeId { ix: i.to_u32() }
-        let tag = tag_of(p.runtimes[h.ix].host.doc, n)
-        if !(tag is "input" | "textarea" | "select" | "button") || !in_document(p.runtimes[h.ix].host.doc, n) { continue }
+        if !(p.runtimes[h.ix].host.doc.at(n).kind is .Element) { continue }
+        let nm = p.runtimes[h.ix].host.doc.at(n).name
+        if nm != a_input && nm != a_textarea && nm != a_select && nm != a_button { continue }
+        if !in_document(p.runtimes[h.ix].host.doc, n) { continue }
         out.insert(n.ix, ax_field(p.runtimes[h.ix], n))
     }
     p.close_heap(h)
     out
 }
 
-priv fn ax_write(m: AxMaker, i: u32, frame: str, h: web.Host, leaf: bool) -> str {
+priv fn push_ax_write(m: AxMaker, i: u32, frame: str, h: web.Host, leaf: bool, mut out: std.bytes.Bytes) {
     let x: view AxItem = m.items[i]
-    let up = if x.up != NONE_IX { ",\"parentId\":\"${m.items[x.up].id}\"" } else { ",\"frameId\":\"$frame\"" }
-    let kids: Vec<str> = []
-    if !leaf { for k in x.kids { kids.push("\"${m.items[k].id}\"") } }
-    let dom_id = if x.node.is_some() { ",\"backendDOMNodeId\":${node_number(h.at, x.node)}" } else { "" }
+    out.push_str("{\"nodeId\":\"")
+    out.push_i64(x.id)
     if x.ignored != "" {
-        return "{\"nodeId\":\"${x.id}\",\"ignored\":true,\"ignoredReasons\":[${if x.ignored == "-" { "" } else { "{\"name\":\"${x.ignored}\",\"value\":{\"type\":\"boolean\",\"value\":true}}" }}],\"role\":{\"type\":\"role\",\"value\":\"none\"}$up,\"childIds\":[${std.text.join(kids, ",")}]$dom_id}"
+        out.push_str("\",\"ignored\":true,\"ignoredReasons\":[")
+        if x.ignored != "-" {
+            out.push_str("{\"name\":\"")
+            out.push_str(x.ignored)
+            out.push_str("\",\"value\":{\"type\":\"boolean\",\"value\":true}}")
+        }
+        out.push_str("],\"role\":{\"type\":\"role\",\"value\":\"none\"}")
+    } else {
+        out.push_str("\",\"ignored\":false,\"role\":{\"type\":\"")
+        out.push_str(if ax_internal(x.role) { "internalRole" } else { "role" })
+        out.push_str("\",\"value\":")
+        std.json.push_str(mut out, x.role)
+        out.push_str("},\"name\":{\"type\":\"computedString\",\"value\":")
+        std.json.push_str(mut out, x.name)
+        out.push_byte('}')
+        if x.about != "" {
+            out.push_str(",\"description\":{\"type\":\"computedString\",\"value\":")
+            std.json.push_str(mut out, x.about)
+            out.push_byte('}')
+        }
+        if x.value != "" {
+            out.push_str(",\"value\":")
+            out.push_str(x.value)
+        }
+        out.push_str(",\"properties\":[")
+        if x.props != "" { out.push_str(x.props) }
+        out.push_byte(']')
     }
-    let about = if x.about != "" { ",\"description\":{\"type\":\"computedString\",\"value\":${q(x.about)}}" } else { "" }
-    let value = if x.value != "" { ",\"value\":${x.value}" } else { "" }
-    "{\"nodeId\":\"${x.id}\",\"ignored\":false,\"role\":{\"type\":\"${if ax_internal(x.role) { "internalRole" } else { "role" }}\",\"value\":${q(x.role)}},\"name\":{\"type\":\"computedString\",\"value\":${q(x.name)}}$about$value,\"properties\":[${std.text.join(x.props, ",")}]$up,\"childIds\":[${std.text.join(kids, ",")}]$dom_id}"
+    if x.up != NONE_IX {
+        out.push_str(",\"parentId\":\"")
+        out.push_i64(m.items[x.up].id)
+        out.push_byte('"')
+    } else {
+        out.push_str(",\"frameId\":\"")
+        out.push_str(frame)
+        out.push_byte('"')
+    }
+    out.push_str(",\"childIds\":[")
+    if !leaf {
+        for k in 0..x.kids.len() {
+            if k > 0 { out.push_byte(',') }
+            out.push_byte('"')
+            out.push_i64(m.items[x.kids[k]].id)
+            out.push_byte('"')
+        }
+    }
+    out.push_byte(']')
+    if x.node.is_some() {
+        out.push_str(",\"backendDOMNodeId\":")
+        out.push_u64(node_number(h.at, x.node))
+    }
+    out.push_byte('}')
+}
+
+priv fn ax_write(m: AxMaker, i: u32, frame: str, h: web.Host, leaf: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(256)
+    push_ax_write(m, i, frame, h, leaf, mut out)
+    out.to_str() ?? "{}"
 }
 
 /// The whole tree of the document the host is in.
@@ -442,18 +604,19 @@ priv fn ax_make(h: web.Host, move controls: Map<u32, AxControl>) -> AxMaker {
     controls.for_each { ix, f => labels.values.insert(ix, f.value.clone()) }
     let m = AxMaker { labels: move labels, controls: move controls, refers: Set.new() }
     for name in ["aria-labelledby", "aria-describedby"] {
-        if h.doc.atoms.find(name).is_none() { continue }
+        let .Some(atom) = h.doc.atoms.find(name) else { continue }
         for i in 0..h.doc.nodes.len() {
             let n = base.NodeId { ix: i.to_u32() }
-            if h.doc.at(n).kind is .Element && attr_of(h.doc, n, name).is_some() && in_document(h.doc, n) { for k in ax_refs(h, n, name) { let _ = m.refers.insert(k.ix) } }
+            if h.doc.at(n).kind is .Element && h.doc.has_attr(n, atom) && in_document(h.doc, n) { for k in ax_refs(h, n, name) { let _ = m.refers.insert(k.ix) } }
         }
     }
     let focus = false
     for i in 0..h.doc.nodes.len() { if h.doc.nodes[i].flags & dom.F_FOCUS != 0 { focus = true; break } }
-    let props: Vec<str> = [ax_state("focusable", true)]
-    if !focus && h.view.parent == web.NO_SLOT { props.push(ax_state("focused", true)) }
-    props.push(ax_prop("url", "string", q(h.doc.url)))
-    let top = m.add(AxItem { id: node_number(h.at, h.doc.root).to_i64(), node: h.doc.root, role: "RootWebArea", name: ax_title(h), props: move props }, AxPlace {})
+    let rp = std.bytes.Bytes.with_capacity(128)
+    push_ax_state(mut rp, "focusable", true)
+    if !focus && h.view.parent == web.NO_SLOT { push_ax_state(mut rp, "focused", true) }
+    push_ax_prop_str(mut rp, "url", "string", h.doc.url)
+    let top = m.add(AxItem { id: node_number(h.at, h.doc.root).to_i64(), node: h.doc.root, role: "RootWebArea", name: ax_title(h), props: rp.to_str() ?? "" }, AxPlace {})
     let k = h.doc.at(h.doc.root).first
     while k.is_some() { m.walk(h, k, AxPlace { up: top }); k = h.doc.at(k).next }
     m
@@ -473,14 +636,39 @@ priv fn accessibility_command(mut c: Cdp, mut p: web.Page, session: u32, method:
     p.host.ensure_layout()
     let frame = c.frames[c.frame_of_doc(at.doc)].id.clone()
     let m = ax_make(p.host, move controls)
-    let nodes: Vec<str> = []
     let count = m.items.len().to_u32()
+    if method == "Accessibility.getRootAXNode" {
+        let out = std.bytes.Bytes.with_capacity(256)
+        out.push_str("{\"node\":")
+        push_ax_write(m, 0, frame, p.host, false, mut out)
+        out.push_byte('}')
+        p.host.enter(p.top)
+        return .Some(out.to_str() ?? "{}")
+    }
+    let out = std.bytes.Bytes.with_capacity(std.num.min(count.to_u64() * 256, 4_194_304))
+    out.push_str("{\"nodes\":[")
+    let first = true
     match method {
-        "Accessibility.queryAXTree" => ax_query(p.host, m, at.node, v, frame, mut nodes)
-        "Accessibility.getRootAXNode" => nodes.push(ax_write(m, 0, frame, p.host, false))
+        "Accessibility.queryAXTree" => {
+            let nodes: Vec<str> = []
+            ax_query(p.host, m, at.node, v, frame, mut nodes)
+            for s in nodes {
+                if !first { out.push_byte(',') }
+                first = false
+                out.push_str(s)
+            }
+        }
         "Accessibility.getChildAXNodes" => {
             let want = std.num.parse_i64(j_str(v, "id")) ?? 0
-            for i in 0u32..count { if m.items[i].id == want && want != 0 { for k in m.items[i].kids { nodes.push(ax_write(m, k, frame, p.host, false)) } } }
+            for i in 0u32..count {
+                if m.items[i].id == want && want != 0 {
+                    for k in m.items[i].kids {
+                        if !first { out.push_byte(',') }
+                        first = false
+                        push_ax_write(m, k, frame, p.host, false, mut out)
+                    }
+                }
+            }
         }
         "Accessibility.getFullAXTree" => {
             let deep = j_num(v, "depth", -1.0)
@@ -488,7 +676,11 @@ priv fn accessibility_command(mut c: Cdp, mut p: web.Page, session: u32, method:
             let level: Vec<u32> = Vec.filled(count.to_u64(), 0)
             for i in 0u32..count {
                 if m.items[i].up != NONE_IX { level[i] = level[m.items[i].up] + 1 }
-                if deep < 0.0 || level[i].to_f64() <= deep { nodes.push(ax_write(m, i, frame, p.host, false)) }
+                if deep < 0.0 || level[i].to_f64() <= deep {
+                    if !first { out.push_byte(',') }
+                    first = false
+                    push_ax_write(m, i, frame, p.host, false, mut out)
+                }
             }
         }
         _ => {
@@ -496,10 +688,13 @@ priv fn accessibility_command(mut c: Cdp, mut p: web.Page, session: u32, method:
             let i = m.items.find_index({ x => x.node == at.node })
             if i is .Some(own) {
                 let up = own.to_u32()
-                nodes.push(ax_write(m, up, frame, p.host, false))
-                if method == "Accessibility.getPartialAXTree" && j_bool(v, "fetchRelatives", true) { for k in m.items[up].kids { nodes.push(ax_write(m, k, frame, p.host, false)) } }
+                push_ax_write(m, up, frame, p.host, false, mut out)
+                first = false
+                if method == "Accessibility.getPartialAXTree" && j_bool(v, "fetchRelatives", true) {
+                    for k in m.items[up].kids { out.push_byte(','); push_ax_write(m, k, frame, p.host, false, mut out) }
+                }
                 if method == "Accessibility.getAXNodeAndAncestors" || j_bool(v, "fetchRelatives", true) {
-                    while m.items[up].up != NONE_IX { up = m.items[up].up; nodes.push(ax_write(m, up, frame, p.host, false)) }
+                    while m.items[up].up != NONE_IX { up = m.items[up].up; out.push_byte(','); push_ax_write(m, up, frame, p.host, false, mut out) }
                 }
             } else {
                 let id = node_number(p.host.at, at.node)
@@ -514,13 +709,13 @@ priv fn accessibility_command(mut c: Cdp, mut p: web.Page, session: u32, method:
                     while k.is_some() && k != up && k != at.node { k = web.shown_parent(p.host, k) }
                     if k == at.node { kids.push("\"${x.id}\"") }
                 }
-                nodes.push("{\"nodeId\":\"$id\",\"ignored\":true,\"ignoredReasons\":[${ax_why(p.host, m.labels, at.node)}],\"role\":{\"type\":\"role\",\"value\":\"none\"}$parent,\"childIds\":[${std.text.join(kids, ",")}],\"backendDOMNodeId\":$id}")
+                out.push_str("{\"nodeId\":\"$id\",\"ignored\":true,\"ignoredReasons\":[${ax_why(p.host, m.labels, at.node)}],\"role\":{\"type\":\"role\",\"value\":\"none\"}$parent,\"childIds\":[${std.text.join(kids, ",")}],\"backendDOMNodeId\":$id}")
             }
         }
     }
+    out.push_str("]}")
     p.host.enter(p.top)
-    if method == "Accessibility.getRootAXNode" { return .Some("{\"node\":${nodes[0]}}") }
-    .Some("{\"nodes\":[${std.text.join(nodes, ",")}]}")
+    .Some(out.to_str() ?? "{}")
 }
 
 /// Nodes in and below `from` with a name or a role.

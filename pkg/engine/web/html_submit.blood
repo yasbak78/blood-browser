@@ -11,7 +11,7 @@ pub fn HTMLFormElement_reset(mut rt: js.Runtime, this: base.NodeId) {
         if n == rt.host.events.input.edited { rt.host.events.input.edited = base.NO_NODE }
         if html_custom_control(rt.host.doc, n) { enqueue_call(mut rt, n, CB_FORM_RESET); continue }
         if rt.host.html_api.fields.get_view(html_key(rt.host, n)) is .Some(ix) {
-            let k = ix.to_owned()
+            let k = ix
             clear_files(mut rt, n)
             if html_tag(rt.host.doc, n) == "output" && rt.host.html_api.data[k].dirty {
                 let s = std.mem.take(mut rt.host.html_api.data[k].value)
@@ -77,7 +77,7 @@ pub fn html_entries(rt: js.Runtime, form: base.NodeId, submitter: base.NodeId, c
         let name: view str = ha(rt.host.doc, n, "name")
         if html_custom_control(rt.host.doc, n) {
             if rt.host.html_api.fields.get_view(html_key(rt.host, n)) is .Some(i) {
-                if rt.host.html_api.data[i.to_owned()].form_value is .Some(r) {
+                if rt.host.html_api.data[i].form_value is .Some(r) {
                     let v = rt.rooted(r)
                     if !v.is_nullish() && (name != "" || unwrap(rt, v).cls == CLS_FORM_DATA) {
                         out.push(HtmlEntry { key: base.own(name), value: "", custom: v })
@@ -94,8 +94,8 @@ pub fn html_entries(rt: js.Runtime, form: base.NodeId, submitter: base.NodeId, c
                 let x = 0i32
                 let y = 0i32
                 if rt.host.html_api.fields.get_view(html_key(rt.host, n)) is .Some(i) {
-                    x = rt.host.html_api.data[i.to_owned()].spot_x
-                    y = rt.host.html_api.data[i.to_owned()].spot_y
+                    x = rt.host.html_api.data[i].spot_x
+                    y = rt.host.html_api.data[i].spot_y
                 }
                 out.push(HtmlEntry { key: "${prefix}x", value: "$x" })
                 out.push(HtmlEntry { key: "${prefix}y", value: "$y" })

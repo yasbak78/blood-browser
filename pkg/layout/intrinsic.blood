@@ -127,7 +127,7 @@ pub fn Ctx.intrinsic(mut c: Ctx, b: u32) -> (f32, f32) {
         } else if c.has(b, W_RUBY) && !c.has(b, W_INLINE) {
             let v = ruby_width(mut c, b)
             (v, v)
-        } else if c.has(b, W_INLINE) { cached_intrinsic(mut c,b) } else { block_intrinsic(mut c, b) }
+        } else if c.has(b, W_INLINE) { cached_intrinsic(mut c,b) } else if c.t.boxes[b].first == NONE { (0.0f32, 0.0f32) } else { block_intrinsic(mut c, b) }
     }
     if c.has(b,W_FIELDSET) && kind is .Flex | .Grid {
         let legend = c.legend(b)
@@ -176,7 +176,7 @@ pub fn Ctx.contribution(mut c: Ctx, b: u32) -> (f32, f32) {
     let nan = std.f32.NAN
     let r = (0.0f32, 0.0f32)
     let kind = c.t.boxes[b].kind
-    let w = c.width_of(b, c.ls[i].width, nan, nan)
+    let w = if c.ls[i].width is .Auto { nan } else { c.width_of(b, c.ls[i].width, nan, nan) }
     if kind is .Replaced {
         let s = c.replaced_size(b, nan, replaced_basis(c,b), nan)
         // A percentage can shrink a replaced box to nothing.
@@ -217,15 +217,17 @@ pub fn Ctx.contribution(mut c: Ctx, b: u32) -> (f32, f32) {
         }
         r = (or_else(c.adjust_size(b,width,nan,r.0,bp),r.0),or_else(c.adjust_size(b,width,nan,r.1,bp),r.1))
     }
-    let hi = c.width_of(b, c.ls[i].max_width, nan, nan)
-    let lo = c.width_of(b, c.ls[i].min_width, nan, nan)
-    if hi < r.0 { r.0 = hi }
-    if hi < r.1 { r.1 = hi }
+    if !(c.ls[i].max_width is .None | .Auto) {
+        let hi = c.width_of(b, c.ls[i].max_width, nan, nan)
+        if hi < r.0 { r.0 = hi }
+        if hi < r.1 { r.1 = hi }
+    }
     if c.ls[i].min_width is .FitContent {
         // As narrow as its contents where little room is assumed, as wide as they like where there's plenty.
         let n = c.intrinsic(b)
         r = (fmax(r.0,n.0 + bp),fmax(r.1,n.1 + bp))
-    } else {
+    } else if !(c.ls[i].min_width is .Auto) {
+        let lo = c.width_of(b, c.ls[i].min_width, nan, nan)
         if lo > r.0 { r.0 = lo }
         if lo > r.1 { r.1 = lo }
     }

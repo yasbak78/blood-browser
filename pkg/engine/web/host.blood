@@ -264,7 +264,7 @@ pub struct View {
     pub secure_context: bool = false
 
     /// One while the document is being parsed, else none.
-    pub parser: Vec<html.Parser> = []
+    pub parser: Vec<html5.Parser> = []
     /// Nodes below this index have been looked at for things to load.
     pub seen: u32 = 0
     priv handled_referrers: Set<u32> = Set.new()

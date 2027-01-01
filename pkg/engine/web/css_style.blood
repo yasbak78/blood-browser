@@ -261,7 +261,7 @@ pub fn CSSStyleProperties_named_keys(this: Handle) -> Vec<str> {
 /// Names seen once are answered from a table by key, without making text of them. The key's string
 /// is rooted, so its number can't come to mean another name.
 priv fn style_key(mut rt: js.Runtime, key: js.Key) -> u16 {
-    if rt.host.bindings.style_names.get_view(key.bits) is .Some(p) { return p.to_owned() }
+    if rt.host.bindings.style_names.get_view(key.bits) is .Some(p) { return p }
     let p = style_name(rt.key_text(key))
     if p != 0 || rt.host.bindings.style_names.len() < 4096 {
         let _ = rt.root(rt.key_value(key))

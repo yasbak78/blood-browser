@@ -2,5 +2,5 @@
 Package {
     name: "layout.probe"
     entry: "layout.probe.main"
-    deps: [Dep { name: "base" }, Dep { name: "dom" }, Dep { name: "html" }, Dep { name: "css" }, Dep { name: "fonts" }, Dep { name: "layout" }, Dep { name: "paint" }, Dep { name: "raster" }]
+    deps: [Dep { name: "base" }, Dep { name: "dom" }, Dep { name: "html5" }, Dep { name: "css" }, Dep { name: "fonts" }, Dep { name: "layout" }, Dep { name: "paint" }, Dep { name: "raster" }]
 }

@@ -13,7 +13,7 @@ cat >"$bin/blood" <<'STUB'
 #!/bin/sh
 set -eu
 case "$1" in
-    --version) echo "blood 0.0.21 (mode test)" ;;
+    --version) echo "blood 0.0.28 (mode test)" ;;
     pkg) test "$2" = fetch ;;
     build) test "$2" = app.main; test "$3" = -o; printf '#!/bin/sh\necho %s\n' "${BLOOD_QUERY_V2_COLD:-unset}" >"$4" ;;
     *) exit 88 ;;

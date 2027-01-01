@@ -8,7 +8,7 @@ pub struct FrameBridge {
     /// The heap and unit of a script that is running in a frame and will be shared after: `js.Runtime.eval_frame_script`.
     pub publishing_heap: u32 = NO_SLOT
     pub publishing_unit: u32 = NO_SLOT
-    priv syntax: FrameSyntax = FrameSyntax {}
+    pub syntax: FrameSyntax = FrameSyntax {}
     pub solo: bool = false
     pub positions: Vec<u32> = []
     pub depth: u32 = 0
