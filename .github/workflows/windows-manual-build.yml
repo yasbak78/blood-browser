@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-manual-build
+  group: windows-manual-build-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -63,7 +63,9 @@ jobs:
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/win-ir"
           export BLOOD_QUERY_V2_COLD=1
-          time blood build app.main --emit-ir --target x86_64-pc-windows-msvc --all-errors --no-color \
+          # A RAM cap moves the peak to swap, so that the runner itself is not starved.
+          time sudo systemd-run --scope --quiet -p MemoryMax=12G --uid="$(id -u)" --gid="$(id -g)" \
+            env PATH="$PATH" HOME="$HOME" BLOOD_QUERY_V2_COLD=1 blood build app.main --emit-ir --target x86_64-pc-windows-msvc --all-errors --no-color \
             -o "$RUNNER_TEMP/win-ir" 2>&1 | tee "$OUT/emit.log"
       - name: Compile and link the program
         shell: bash
