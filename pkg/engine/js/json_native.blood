@@ -462,7 +462,7 @@ priv fn json_quote(mut rt: Runtime, mut w: JsonWriter, v: Value) {
 /// Fast path for a plain object whose properties are all non-accessor, non-index,
 /// non-toJSON primitives, with no replacer, filter or indentation. Caches the
 /// pre-quoted key bytes for the most recent shape.
-priv fn try_write_fast_record(mut rt: Runtime, mut w: JsonWriter, v: Value) -> bool fails { Throw } {
+priv fn try_write_fast_record(mut rt: Runtime, mut w: JsonWriter, v: Value) -> bool needs { jsjit.RunGenerated } fails { Throw } {
     if !w.plain_no_tojson || !w.gap.is_empty() || w.filter || !w.replacer.is_undefined() { return false }
     if rt.shape_of(w.obj_proto) != w.obj_proto_shape { return false }
     let o = v.ix()
@@ -549,7 +549,7 @@ priv fn json_write(mut rt: Runtime, mut w: JsonWriter, obj: Value, k: Key, slot:
     json_write_val(mut rt, mut w, obj, k, v)?
 }
 
-priv fn json_write_val(mut rt: Runtime, mut w: JsonWriter, obj: Value, k: Key, mut_v: Value) -> bool fails { Throw } {
+priv fn json_write_val(mut rt: Runtime, mut w: JsonWriter, obj: Value, k: Key, mut_v: Value) -> bool needs { jsjit.RunGenerated } fails { Throw } {
     let v = mut_v
     if v.is_object() {
         if try_write_fast_record(mut rt, mut w, v)? { return true }

@@ -638,7 +638,7 @@ priv fn reads_page(method: str) -> bool {
 }
 
 /// Run what waited, once the new document is here, isn't coming, or took too long.
-priv fn late_reads(mut c: Cdp, mut p: web.Page) needs { std.tasks.Tasks } {
+priv fn late_reads(mut c: Cdp, mut p: web.Page) needs { jsjit.RunGenerated, std.tasks.Tasks } {
     if c.nav is .Some(nav) && std.perf.now_ns() < nav.start_ns + LATE_READ_NS { return }
     let waiting = std.mem.take(mut c.late)
     c.late_bytes = 0

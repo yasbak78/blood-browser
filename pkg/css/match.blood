@@ -654,7 +654,7 @@ pub fn query_up_to(doc: dom.Document, root: base.NodeId, list: SelectorList, lim
             return out
         }
         // by_id includes a detached element root, but query searches only descendants.
-        if first && e.simple && root == tree_root && doc.at(root).id != e.name {
+        if limit == 1 && e.simple && root == tree_root && doc.at(root).id != e.name {
             let cand = doc.by_id(root, e.name)
             if cand.is_some() && cand != root && doc.at(cand).kind is .Element { out.push(cand) }
             return out

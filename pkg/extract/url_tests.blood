@@ -102,7 +102,7 @@ test "empty and default ftp ports are stripped as in URL parsing" {
 }
 
 test "links deduplicate empty and default ftp ports" {
-    let d = html.parse("<a href='https://example.com:/a'>First</a><a href='/a'>Second</a><a href='ftp://example.com:21/x'>FTP1</a><a href='ftp://example.com/x'>FTP2</a>", html.Options { charset: "utf-8" })
+    let d = html5.parse("<a href='https://example.com:/a'>First</a><a href='/a'>Second</a><a href='ftp://example.com:21/x'>FTP1</a><a href='ftp://example.com/x'>FTP2</a>", html5.Options { charset: "utf-8" })
     d.url = "https://example.com:/"
     let got = links(d, .None, Options {})
     assert got.len() == 2
@@ -117,7 +117,7 @@ test "malformed hosts and file URLs do not strip colons" {
     assert absolute("https://example.com::443/a", "") == "https://example.com::443/a"
     assert absolute("https://example.com::/a", "") == "https://example.com::/a"
     assert absolute("file://C:/Users/foo", "") == "file://c:/Users/foo"
-    let d = html.parse("<a href='https://example.com::443/a'>bad</a>", html.Options { charset: "utf-8" })
+    let d = html5.parse("<a href='https://example.com::443/a'>bad</a>", html5.Options { charset: "utf-8" })
     d.url = "https://example.com/"
     let got = links(d, .None, Options {})
     assert got.len() == 1 && got[0].url == "https://example.com::443/a" && !got[0].internal
