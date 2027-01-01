@@ -26,9 +26,7 @@ while IFS= read -r line; do
   esac
 done < MANIFEST.txt
 "$trip-gcc" -c "$root/packaging/windows/stack-probe.S" -o "$obj/stack-probe.o"
-# Embed fixed UTF-16LE command text; no installer or helper is loaded from disk at runtime.
-iconv -f UTF-8 -t UTF-16LE "$root/packaging/windows/update.ps1" | base64 | sed 's/^/L"/;s/$/"/' >"$obj/update.inc"
-"$trip-gcc" -O2 -I"$obj" -c "$root/packaging/windows/update.c" -o "$obj/update.o"
+# pkg/app/win_update.c already defines blood_windows_update (updates off), so packaging/windows/update.c is not linked.
 "$trip-gcc" -c "$root/packaging/windows/fltused.c" -o "$obj/fltused.o"
 # blood0.res names the compiler and its version, but it also holds the manifest that turns on UTF-8 and long paths.
 # Link both files. LLD keeps the first of two equal resources, so version.res must stay before blood0.res.
