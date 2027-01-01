@@ -18,6 +18,7 @@ typedef int (*br_rule)(void *, unsigned, const char *, int, const struct sockadd
 #define NS_DNS 1
 #endif
 
+int br_check_self = 1; // the test of this file alone turns it off: its public servers are local ones
 int br_lookup_ms = 10000;
 int br_total_ms = 30000;
 int br_next_ms = 250;
@@ -553,6 +554,17 @@ static void handle_dns(br_conn *c, DWORD err) {
   else begin_connect(c);
 }
 
+// Both ends have the same address: what was taken for a public address is this PC.
+static int is_self(SOCKET s, const struct sockaddr_storage *to) {
+  struct sockaddr_storage own;
+  int len = (int)sizeof own;
+  memset(&own, 0, sizeof own);
+  if (getsockname(s, (struct sockaddr *)&own, &len) != 0 || own.ss_family != to->ss_family) return 1;
+  if (own.ss_family == AF_INET)
+    return memcmp(&((struct sockaddr_in *)&own)->sin_addr, &((const struct sockaddr_in *)to)->sin_addr, 4) == 0;
+  return memcmp(&((struct sockaddr_in6 *)&own)->sin6_addr, &((const struct sockaddr_in6 *)to)->sin6_addr, 16) == 0;
+}
+
 static void handle_connect(br_relay *r, br_conn *c, br_op *op, BOOL ok) {
   int idx = op->idx;
   c->pending--;
@@ -567,6 +579,13 @@ static void handle_connect(br_relay *r, br_conn *c, br_op *op, BOOL ok) {
     maybe_free(r, c);
     return;
   }
+  if (ok && c->trys[idx] != INVALID_SOCKET) {
+    setsockopt(c->trys[idx], SOL_SOCKET, SO_UPDATE_CONNECT_CONTEXT, NULL, 0);
+    if (br_check_self && c->mode != MODE_LINK && !c->try_local[idx] && is_self(c->trys[idx], &c->addr[idx])) {
+      closesocket(c->trys[idx]);
+      c->trys[idx] = INVALID_SOCKET;
+    }
+  }
   if (ok) {
     SOCKET s = c->trys[idx];
     c->trys[idx] = INVALID_SOCKET;
@@ -580,7 +599,6 @@ static void handle_connect(br_relay *r, br_conn *c, br_op *op, BOOL ok) {
       c->local_flag = c->try_local[idx];
       for (i = 0; i < 16; i++)
         if (i != idx && c->trys[i] != INVALID_SOCKET) { closesocket(c->trys[i]); c->trys[i] = INVALID_SOCKET; }
-      setsockopt(s, SOL_SOCKET, SO_UPDATE_CONNECT_CONTEXT, NULL, 0);
       c->s[1] = s;
       if (c->mode == MODE_LINK) start_copy(c);
       else {

@@ -134,6 +134,11 @@ Local programs are refused, whatever name leads to them. There are two
 exceptions: an address on your computer that the client itself opens, for
 that page and that port, and the ports given with `--allow-local-port`.
 
+Your computer's own addresses count as local too, also public ones, and so
+does every device in the same IPv6 network. The client can't open those by
+their public address or by a name that leads to it. Use `localhost` or the
+private address. The browser can't know the public address of your router.
+
 - **What Windows and the browser process enforce.** A page process, even one
   that has been taken over, reaches no local address that wasn't opened for
   it, and no other page's connections.

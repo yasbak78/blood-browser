@@ -15,6 +15,8 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -73,6 +75,7 @@ static BOOL CALLBACK relay_start(PINIT_ONCE once, PVOID param, PVOID *ctx)
 
 #ifdef BLOOD_NET_TEST
 int (*bn_test_local)(const struct sockaddr *a) = NULL;
+int bn_test_no_table = 0;
 long bn_test_live(void)
 {
     return InterlockedCompareExchange(&g_live_pages, 0, 0) + br_count(g_relay);
@@ -222,6 +225,66 @@ int bn_is_local(const struct sockaddr *a)
     return 1;
 }
 
+// The IPv4 address that an IPv6 address stands for: mapped, NAT64 or 6to4. NULL when none.
+static const unsigned char *inner_v4(const unsigned char *b)
+{
+    if (v6_is_zero16(b, 10) && b[10] == 0xff && b[11] == 0xff)
+        return b + 12;
+    if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && v6_is_zero16(b + 4, 8))
+        return b + 12;
+    return b[0] == 0x20 && b[1] == 0x02 ? b + 2 : NULL;
+}
+
+static int same_prefix(const unsigned char *a, const unsigned char *b, int bits)
+{
+    int n = bits / 8, rest = bits % 8;
+    return memcmp(a, b, (size_t)n) == 0 && (rest == 0 || ((a[n] ^ b[n]) >> (8 - rest)) == 0);
+}
+
+// Whether a public address belongs to this PC or to a device on its own IPv6 network. Programs that listen on
+// every interface answer there too. Windows is asked each time, because addresses come and go. 1 when it can't say.
+int bn_is_own(const struct sockaddr *a)
+{
+    MIB_UNICASTIPADDRESS_TABLE *own = NULL;
+    MIB_IPFORWARD_TABLE2 *routes = NULL;
+    const unsigned char *four = NULL, *six = NULL;
+    ULONG i;
+    int found = 0;
+    if (a->sa_family == AF_INET) {
+        four = (const unsigned char *)&((const struct sockaddr_in *)a)->sin_addr;
+    } else {
+        six = (const unsigned char *)&((const struct sockaddr_in6 *)a)->sin6_addr;
+        four = inner_v4(six);
+    }
+#ifdef BLOOD_NET_TEST
+    if (bn_test_no_table)
+        return 1;
+#endif
+    if (GetUnicastIpAddressTable(AF_UNSPEC, &own) != NO_ERROR)
+        return 1;
+    for (i = 0; i < own->NumEntries && !found; ++i) {
+        const SOCKADDR_INET *x = &own->Table[i].Address;
+        if (x->si_family == AF_INET)
+            found = four && memcmp(four, &x->Ipv4.sin_addr, 4) == 0;
+        else
+            found = six && memcmp(six, &x->Ipv6.sin6_addr, 16) == 0;
+    }
+    FreeMibTable(own);
+    if (found || !six)
+        return found;
+    if (GetIpForwardTable2(AF_INET6, &routes) != NO_ERROR)
+        return 1;
+    for (i = 0; i < routes->NumEntries && !found; ++i) {
+        const MIB_IPFORWARD_ROW2 *r = &routes->Table[i];
+        // Without a next hop the prefix is on the link itself. A shorter one is a VPN that takes everything.
+        if (r->DestinationPrefix.PrefixLength >= 48 && r->DestinationPrefix.PrefixLength <= 128 &&
+            v6_is_zero16((const unsigned char *)&r->NextHop.Ipv6.sin6_addr, 16))
+            found = same_prefix(six, (const unsigned char *)&r->DestinationPrefix.Prefix.Ipv6.sin6_addr, r->DestinationPrefix.PrefixLength);
+    }
+    FreeMibTable(routes);
+    return found;
+}
+
 static int is_local_eff(const struct sockaddr *a)
 {
 #ifdef BLOOD_NET_TEST
@@ -231,7 +294,7 @@ static int is_local_eff(const struct sockaddr *a)
             return r;
     }
 #endif
-    return bn_is_local(a);
+    return bn_is_local(a) || bn_is_own(a);
 }
 
 static int host_norm_len(const char *s, size_t n)
