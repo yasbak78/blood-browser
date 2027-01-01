@@ -7,10 +7,14 @@
     7461aefcd27c4ef0dd76f9ca5760f09466eb6b3f934432670c12132e7b3d6faa  pdfjs-dist-6.5.438.tgz
     3a88402882cfa3e7e72c2c9b5149f52f0f88baf1c5b62aa11a41abdbc2072440  build/pdf.min.mjs
     1e64c8240e54735ec5913b37acd5134747799cb8c6bb3777c70adbc01232d2aa  build/pdf.worker.min.mjs
+    70150223396487e1ccfef7eac61fc780074ad7fcc9e843b702a8a3bc23107494  wasm/jbig2_nowasm_fallback.js
+    2855f1590e7fd7abbbf204cd13a5c09d30c92fe2c9313fb72b64aa763fe8b4f3  wasm/openjpeg_nowasm_fallback.js
 
-Copyright Mozilla Foundation, Apache License 2.0. Distribute the attached LICENSE and the standard_fonts and cmaps licence files with the binary. The generator removes ESM export lists, substitutes about:blank for module URLs and scopes each module as a strict function. It preserves the original notices. Both scripts run inside the document using the local worker handler.
+Copyright Mozilla Foundation, Apache License 2.0. Distribute the attached LICENSE and the standard_fonts, cmaps and wasm licence files with the binary. The generator removes ESM export lists, substitutes about:blank for module URLs and scopes each module as a strict function. It preserves the original notices. Both scripts run inside the document using the local worker handler.
 
-Zlib sizes in bytes are 515,783 for scripts, 539,658 for fonts and 980,079 for maps. Base64 literals occupy about 2.59 MiB altogether before compilation. Only the requested entries are inflated.
+With WebAssembly disabled, PDF.js still imports JavaScript decoders for JBIG2 and JPEG 2000. The generator redirects that import to a local callback and turns the two default exports into strict function expressions. Only the requested decoder is inflated and compiled. No network URL or WebAssembly binary is used.
+
+Zlib sizes in bytes are 515,747 for scripts, 539,658 for fonts, 980,079 for maps and 131,775 for decoders. Base64 literals occupy about 2.76 MiB altogether before compilation. Only the requested entries are inflated.
 
 ## Update
 
