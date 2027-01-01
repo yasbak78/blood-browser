@@ -75,6 +75,20 @@ jobs:
           time JOBS=$(nproc) packaging/windows/build-x64.sh "$RUNNER_TEMP/win-ir" "$exe" 2>&1 | tee "$OUT/link.log"
           file "$exe"
           (cd "$OUT" && sha256sum blood-browser-windows-x64.exe | tee blood-browser-windows-x64.exe.sha256)
+      # The same program without a console window host, for a parent that talks to it over pipes.
+      # Windows decides this by one header field: subsystem 3 is a console program, 2 is not.
+      - name: Make the copy for use over pipes
+        shell: bash
+        run: |
+          cd "$OUT"
+          copy=blood-browser-windows-x64-pipe.exe
+          cp blood-browser-windows-x64.exe "$copy"
+          at=$(($(od -An -tu4 -j60 -N4 "$copy") + 92))
+          old=$(od -An -tu2 -j"$at" -N2 "$copy" | tr -d ' ')
+          [ "$old" = 3 ] || { echo "subsystem is $old, expected 3"; exit 1; }
+          printf '\002\000' | dd of="$copy" bs=1 seek="$at" conv=notrunc status=none
+          [ "$(od -An -tu2 -j"$at" -N2 "$copy" | tr -d ' ')" = 2 ]
+          sha256sum "$copy" | tee "$copy.sha256"
       - name: Record memory use
         if: ${{ always() }}
         shell: bash

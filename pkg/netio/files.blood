@@ -242,7 +242,7 @@ pub fn pack_fonts(files: Vec<FontFile>, index: [u8]) -> std.bytes.Bytes {
     b
 }
 
-/// Takes the font list and index from `data`. Nothing if a length runs past the end.
+/// Takes the font list and index from `data`. Nothing if a length runs past the end or a path is no text.
 pub fn unpack_fonts(data: [u8]) -> Option<(Vec<FontFile>, Vec<u8>)> {
     let at: u64 = 0
     if data.len() < 4 { return .None }
@@ -255,10 +255,7 @@ pub fn unpack_fonts(data: [u8]) -> Option<(Vec<FontFile>, Vec<u8>)> {
         at += 4
         if n > data.len() - at { return .None }
         let p = std.bytes.Bytes.from_vec(data[at..at + n].to_vec())
-        let path = match std.bytes.Bytes.into_str(move p) {
-            .Ok(s) => s
-            .Err(_) => return .None
-        }
+        let path = std.bytes.Bytes.into_str(move p) ?? return .None
         at += n
         if at + 40 > data.len() { return .None }
         let size = load_u64(data, at)
@@ -293,4 +290,8 @@ test "lent font data comes back unchanged" {
     assert unpack_fonts(data.view_range(0, data.len() - 1)) is .None
     let bad: [u8] = [1, 255, 255, 255, 255]
     assert unpack_fonts(bad) is .None
+    // One file whose path is the byte 255, its five numbers, and an empty index.
+    let no_text: Vec<u8> = [1, 0, 0, 0, 1, 0, 0, 0, 255]
+    for _i in 0..44 { no_text.push(0) }
+    assert unpack_fonts(no_text) is .None
 }
