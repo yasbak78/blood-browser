@@ -413,7 +413,7 @@ static int addr_loopback(const struct sockaddr *a)
 }
 
 // Called by the relay right before every connect: 1 for a public address, 2 for a local one the page may
-// use, 0 for no. A name that leads to a local address counts only when the client opened that very name.
+// use, 3 for one that it gets with this connection in place of the one it had, 0 for no. A name that leads to a local address counts only when the client opened that very name.
 // Whoever answers for a name on the network could change the answer later: a name that led to another device may
 // not lead to this PC afterwards, nor the other way round.
 static int page_rule(void *ctx, unsigned owner, const char *name, int port, const struct sockaddr *to)
@@ -446,9 +446,10 @@ static int page_rule(void *ctx, unsigned owner, const char *name, int port, cons
         own.kind = 2;
         p->allows[kept++] = own;
         p->nallow = kept;
+        ok = 3;
     }
     ReleaseSRWLockExclusive(&p->lock);
-    return ok ? 2 : 0;
+    return ok == 3 ? 3 : ok ? 2 : 0;
 }
 
 static bn_page *page_find_locked(DWORD pid)
@@ -646,10 +647,20 @@ int blood_windows_net_allow(int pid, const unsigned char *host, size_t len, int 
 }
 
 // A local address the client opened. own 1: the page is going there now. 0: it may be where the client goes in
-// the history; only the page knows, so it gets one of those offered.
+// the history; only the page knows, so it gets one of those offered. Its connections to local addresses end, so
+// that it has to ask again.
 int blood_windows_net_offer(int pid, const unsigned char *host, size_t len, int port, int own)
 {
-    return net_add(pid, host, len, port, own ? 2 : 1);
+    int ok = net_add(pid, host, len, port, own ? 2 : 1);
+    if (ok && !own) {
+        bn_page *pg;
+        AcquireSRWLockExclusive(&g_pages_lock);
+        pg = page_find_locked((DWORD)pid);
+        if (pg)
+            br_end(g_relay, pg->owner, 1);
+        ReleaseSRWLockExclusive(&g_pages_lock);
+    }
+    return ok;
 }
 
 // Forgets what was allowed besides the page's own address and the offered ones, and ends the page's connections

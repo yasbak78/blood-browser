@@ -85,6 +85,8 @@ typedef struct br_msg {
 } br_msg;
 
 static LPFN_CONNECTEX g_connectex;
+// Ends the connections of an owner: 0 all, 1 those to local addresses. 2 only frees what has ended.
+void br_end(br_relay *r, unsigned owner, int only_local);
 // Not declared by every compiler's headers. Without it a lookup ends by itself.
 static INT (WSAAPI *g_cancel)(LPHANDLE handle);
 static VOID CALLBACK dns_done(DWORD err, DWORD bytes, LPWSAOVERLAPPED ov);
@@ -351,6 +353,22 @@ static void finish_connect_fail(br_conn *c) {
   else send_answer(c, 2, 0, 0, NULL, 0);
 }
 
+// The owner's page has just got a local address in place of another. Its connections to local addresses that
+// the rule refuses from now on end here, before the new one is made; those still connecting too. They are freed
+// later, because the caller may be going through the list.
+static void end_refused(br_conn *by) {
+  br_conn *c;
+  for (c = by->r->head; c; c = c->next) {
+    struct sockaddr_storage to;
+    int len = (int)sizeof to, known = 0;
+    if (c == by || c->owner != by->owner || c->closing || !c->local_flag || !c->rule) continue;
+    if (c->s[1] != INVALID_SOCKET) known = getpeername(c->s[1], (struct sockaddr *)&to, &len) == 0;
+    else if (c->next_idx > 0) { to = c->addr[c->next_idx - 1]; known = 1; }
+    if (!known || !c->rule(c->ctx, c->owner, c->name, c->port, (struct sockaddr *)&to)) conn_close(c, 0);
+  }
+  br_end(by->r, by->owner, 2);
+}
+
 static void start_next_attempt(br_conn *c) {
   DWORD now = GetTickCount();
   if (c->closing || c->state != ST_CONNECTING) return;
@@ -365,6 +383,7 @@ static void start_next_attempt(br_conn *c) {
     c->addr[idx] = sa;
     res = c->rule ? c->rule(c->ctx, c->owner, c->name, c->port, (struct sockaddr *)&sa) : 1;
     if (res == 0) continue;
+    if (res == 3) { end_refused(c); res = 2; }
     c->any_allowed = 1;
     if (res == 2) c->local_flag = 1; // until one wins: br_end must also end it while a local attempt runs
     c->try_local[idx] = (res == 2);
@@ -729,7 +748,7 @@ static DWORD WINAPI relay_thread(LPVOID arg) {
       while (c) {
         br_conn *nx = c->next;
         if (c->owner == m->owner && (!m->only_local || c->local_flag)) {
-          conn_close(c, 0);
+          if (m->only_local != 2) conn_close(c, 0);
           maybe_free(r, c);
         }
         c = nx;
