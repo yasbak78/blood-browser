@@ -402,6 +402,7 @@ priv fn on_failed(mut h: Host, move p: Pending, kind: net.ErrorKind, message: st
         }
         .Media { ix, generation } => {
             csp_redirect_note(mut h, "media-src", base.NO_NODE, blocked_url.clone())
+            if ix < h.html_api.media.len() && h.html_api.media[ix].generation == generation { h.html_api.media[ix].failure = 2 }
             media_arrived(mut h, ix, generation, .None)
         }
         .Bound { .. } => {}

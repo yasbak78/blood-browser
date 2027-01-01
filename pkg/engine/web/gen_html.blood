@@ -1760,8 +1760,8 @@ priv fn call_html_block_4(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             }
             // HTMLMediaElement.buffered
             1094 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_MEDIA_ELEMENT, web.CLS_HTML_MEDIA_ELEMENT_END)?
-                let r = web.HTMLMediaElement_buffered(mut rt)
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_MEDIA_ELEMENT, web.CLS_HTML_MEDIA_ELEMENT_END)?
+                let r = web.HTMLMediaElement_buffered(mut rt, this)
                 rt.ret = web.wrap_time_ranges(mut rt, r)
             }
             // HTMLMediaElement.load
@@ -1778,8 +1778,8 @@ priv fn call_html_block_4(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             }
             // HTMLMediaElement.seeking
             1100 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_MEDIA_ELEMENT, web.CLS_HTML_MEDIA_ELEMENT_END)?
-                rt.ret = web.bind.boolean(web.HTMLMediaElement_seeking())
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_MEDIA_ELEMENT, web.CLS_HTML_MEDIA_ELEMENT_END)?
+                rt.ret = web.bind.boolean(web.HTMLMediaElement_seeking(mut rt, this))
             }
             // HTMLMediaElement.currentTime
             1102 => {
@@ -1800,8 +1800,8 @@ priv fn call_html_block_4(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             }
             // HTMLMediaElement.paused
             1108 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_MEDIA_ELEMENT, web.CLS_HTML_MEDIA_ELEMENT_END)?
-                rt.ret = web.bind.boolean(web.HTMLMediaElement_paused())
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_MEDIA_ELEMENT, web.CLS_HTML_MEDIA_ELEMENT_END)?
+                rt.ret = web.bind.boolean(web.HTMLMediaElement_paused(mut rt, this))
             }
             // HTMLMediaElement.defaultPlaybackRate
             1110 => {
@@ -1829,14 +1829,14 @@ priv fn call_html_block_4(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             }
             // HTMLMediaElement.seekable
             1118 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_MEDIA_ELEMENT, web.CLS_HTML_MEDIA_ELEMENT_END)?
-                let r = web.HTMLMediaElement_seekable(mut rt)
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_MEDIA_ELEMENT, web.CLS_HTML_MEDIA_ELEMENT_END)?
+                let r = web.HTMLMediaElement_seekable(mut rt, this)
                 rt.ret = web.wrap_time_ranges(mut rt, r)
             }
             // HTMLMediaElement.ended
             1120 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_MEDIA_ELEMENT, web.CLS_HTML_MEDIA_ELEMENT_END)?
-                rt.ret = web.bind.boolean(web.HTMLMediaElement_ended())
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_MEDIA_ELEMENT, web.CLS_HTML_MEDIA_ELEMENT_END)?
+                rt.ret = web.bind.boolean(web.HTMLMediaElement_ended(mut rt, this))
             }
             1126 => {
                 try {
@@ -1851,8 +1851,8 @@ priv fn call_html_block_4(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             }
             // HTMLMediaElement.pause
             1127 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_MEDIA_ELEMENT, web.CLS_HTML_MEDIA_ELEMENT_END)?
-                web.HTMLMediaElement_pause()
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_MEDIA_ELEMENT, web.CLS_HTML_MEDIA_ELEMENT_END)?
+                web.HTMLMediaElement_pause(mut rt, this)
                 rt.ret = js.UNDEFINED
             }
             // HTMLMediaElement.volume
@@ -3149,13 +3149,13 @@ priv fn call_html_block_7(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             }
             // MediaError.code
             1909 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_MEDIA_ERROR, web.CLS_MEDIA_ERROR)?
-                rt.ret = web.bind.int(web.MediaError_code().to_i32())
+                let this = web.bind.this_slot(mut rt, a, web.CLS_MEDIA_ERROR, web.CLS_MEDIA_ERROR)?
+                rt.ret = web.bind.int(web.MediaError_code(rt, this).to_i32())
             }
             // MediaError.message
             1911 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_MEDIA_ERROR, web.CLS_MEDIA_ERROR)?
-                let r = web.MediaError_message()
+                let this = web.bind.this_slot(mut rt, a, web.CLS_MEDIA_ERROR, web.CLS_MEDIA_ERROR)?
+                let r = web.MediaError_message(rt, this)
                 rt.ret = web.bind.text(mut rt, r)
             }
             // MimeTypeArray.length
@@ -3500,8 +3500,8 @@ priv fn call_html_block_8(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             2057 => html_2057(mut rt, a)?
             // TimeRanges.length
             2058 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_TIME_RANGES, web.CLS_TIME_RANGES)?
-                rt.ret = web.bind.uint(web.TimeRanges_length())
+                let this = web.bind.this_slot(mut rt, a, web.CLS_TIME_RANGES, web.CLS_TIME_RANGES)?
+                rt.ret = web.bind.uint(web.TimeRanges_length(rt, this))
             }
             2060 => html_2060(mut rt, a)?
             2061 => html_2061(mut rt, a)?
@@ -6692,7 +6692,7 @@ priv fn html_1111(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } f
     let this = web.bind.this_node(mut rt, a, web.CLS_HTML_MEDIA_ELEMENT, web.CLS_HTML_MEDIA_ELEMENT_END)?
     let v = web.bind.arg(rt, a, 0)
     let x: f64 = web.bind.to_f64(mut rt, v)?
-    web.HTMLMediaElement_set_default_playback_rate(mut rt, this, x)
+    web.HTMLMediaElement_set_default_playback_rate(mut rt, this, x)?
     rt.ret = js.UNDEFINED
 }
 
@@ -6703,7 +6703,7 @@ priv fn html_1113(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } f
     let this = web.bind.this_node(mut rt, a, web.CLS_HTML_MEDIA_ELEMENT, web.CLS_HTML_MEDIA_ELEMENT_END)?
     let v = web.bind.arg(rt, a, 0)
     let x: f64 = web.bind.to_f64(mut rt, v)?
-    web.HTMLMediaElement_set_playback_rate(mut rt, this, x)
+    web.HTMLMediaElement_set_playback_rate(mut rt, this, x)?
     rt.ret = js.UNDEFINED
 }
 
@@ -6721,8 +6721,8 @@ priv fn html_1115(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } f
 /// HTMLMediaElement.play
 @inline(never)
 priv fn html_1126_do(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
-    let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_MEDIA_ELEMENT, web.CLS_HTML_MEDIA_ELEMENT_END)?
-    rt.ret = web.HTMLMediaElement_play(mut rt)?
+    let this = web.bind.this_node(mut rt, a, web.CLS_HTML_MEDIA_ELEMENT, web.CLS_HTML_MEDIA_ELEMENT_END)?
+    rt.ret = web.HTMLMediaElement_play(mut rt, this)?
 }
 
 /// set HTMLMediaElement.volume
@@ -6778,7 +6778,7 @@ priv fn html_1141(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } f
     web.bind.need_new(mut rt, a, "Audio")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: Option<str> = if v0 == js.UNDEFINED { .None } else { .Some(web.bind.to_text(mut rt, v0)?) }
-    let r = web.Audio_new(mut rt.host.doc, x0)
+    let r = web.Audio_new(mut rt, x0)
     rt.ret = web.wrap_node(mut rt, r)
 }
 
@@ -8869,21 +8869,21 @@ priv fn html_2057(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } f
 /// TimeRanges.start
 @inline(never)
 priv fn html_2060(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
-    let _ = web.bind.this_ref(mut rt, a, web.CLS_TIME_RANGES, web.CLS_TIME_RANGES)?
+    let this = web.bind.this_slot(mut rt, a, web.CLS_TIME_RANGES, web.CLS_TIME_RANGES)?
     web.bind.need(mut rt, a, 1, "TimeRanges.start")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: u32 = web.bind.to_u32(mut rt, v0)?
-    rt.ret = web.bind.number(web.TimeRanges_start(mut rt, x0)?)
+    rt.ret = web.bind.number(web.TimeRanges_start(mut rt, this, x0)?)
 }
 
 /// TimeRanges.end
 @inline(never)
 priv fn html_2061(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
-    let _ = web.bind.this_ref(mut rt, a, web.CLS_TIME_RANGES, web.CLS_TIME_RANGES)?
+    let this = web.bind.this_slot(mut rt, a, web.CLS_TIME_RANGES, web.CLS_TIME_RANGES)?
     web.bind.need(mut rt, a, 1, "TimeRanges.end")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: u32 = web.bind.to_u32(mut rt, v0)?
-    rt.ret = web.bind.number(web.TimeRanges_end(mut rt, x0)?)
+    rt.ret = web.bind.number(web.TimeRanges_end(mut rt, this, x0)?)
 }
 
 /// ViewTransition.updateCallbackDone

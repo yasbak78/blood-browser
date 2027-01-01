@@ -224,7 +224,7 @@ async function check(name) {
   assert(
     a.duration === 0.5 &&
       a.error === null &&
-      a.readyState === 1 &&
+      a.readyState === 4 &&
       a.networkState === 1,
     "bad metadata " + [a.duration, a.error, a.readyState, a.networkState],
   );

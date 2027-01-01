@@ -1,0 +1,46 @@
+namespace web
+
+test "WAV playback promises, seek, pause and errors follow the virtual page clock" {
+    provide { jsjit.RunGenerated.Off } {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<audio id=track muted></audio>")
+    rt.host.scheduler.virtual_ns = 1_000_000_000
+    check_html(mut rt, "track.paused && track.muted && track.readyState===0")?
+    let i: u32 = 0
+    rt.host.html_api.media[i].network = 2
+    check_html(mut rt, "var ok=false; track.play().then(()=>ok=true); !track.paused && !ok")?
+    media_arrived(mut rt.host, i, 0, .Some(wav_header(1, 1, 8000, 16000, 2, 16000)))
+    media_tick(mut rt, i)
+    rt.run_jobs()?
+    check_html(mut rt, "ok && track.readyState===4 && track.duration===1 && track.seekable.end(0)===1")?
+    rt.host.scheduler.virtual_ns += 125_000_000
+    check_html(mut rt, "track.currentTime===0.125 && (track.playbackRate=2)===2")?
+    rt.host.scheduler.virtual_ns += 125_000_000
+    check_html(mut rt, "track.pause(); track.paused && track.currentTime===0.375")?
+    assert !rt.host.scheduler.alarms.any({ a => a.kind is .MediaTick })
+    check_html(mut rt, "track.currentTime=0.75; track.seeking && !track.ended")?
+    media_tick(mut rt, i)
+    check_html(mut rt, "track.play(); !track.seeking && !track.paused")?
+    rt.host.scheduler.virtual_ns += 125_000_000
+    media_tick(mut rt, i)
+    check_html(mut rt, "track.ended && track.paused && track.currentTime===1")?
+    check_html(mut rt, "var aborted=false; track.play().catch(e=>aborted=e.name==='AbortError'); track.pause(); true")?
+    rt.run_jobs()?
+    check_html(mut rt, "aborted && track.paused")?
+    check_html(mut rt, "track.play(); true")?
+    media_tick(mut rt, i)
+    check_html(mut rt, "track.currentTime=track.duration; track.ended && track.seeking")?
+    assert rt.host.scheduler.alarms.any({ a => a.kind is .MediaTick })
+    media_tick(mut rt, i)
+    check_html(mut rt, "!track.seeking")?
+    check_html(mut rt, "track.load(); !track.error && isNaN(track.duration)")?
+    rt.host.html_api.media[i].network = 2
+    media_arrived(mut rt.host, i, 0, .Some(wav_header(1, 1, 8000, 16000, 2, 16000)))
+    assert rt.host.html_api.media[i].network == 2
+    rt.host.html_api.media[i].failure = 3
+    check_html(mut rt, "track.error===null")?
+    media_arrived(mut rt.host, i, 1, .Some([0, 1, 2]))
+    check_html(mut rt, "track.error.code===3 && track.networkState===3 && track.paused")?
+    }
+}

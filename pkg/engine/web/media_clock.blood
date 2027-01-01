@@ -1,0 +1,46 @@
+/// Silent playback. A page has no audio device. PCM samples are available through
+/// OfflineAudioContext. Element time advances on the same clock as the page.
+namespace web
+
+pub struct MediaClock {
+    pub position: f64 = 0.0
+    pub rate: f64 = 1.0
+    pub paused: bool = true
+    pub ended: bool = false
+    priv stamp: u64 = 0
+    priv suspended: bool = false
+}
+
+pub fn MediaClock.start(mut c: MediaClock, now_ns: u64) {
+    if c.ended { c.position = 0.0 }
+    c.ended = false
+    c.paused = false
+    c.stamp = now_ns
+    c.suspended = false
+}
+
+pub fn MediaClock.seek(mut c: MediaClock, value: f64, duration: f64, now_ns: u64) {
+    c.position = std.num.max(0.0, value)
+    if duration.is_finite() { c.position = std.num.min(c.position, duration) }
+    c.stamp = now_ns
+    c.ended = false
+}
+
+/// Returns true once per natural end. Do not charge a hidden interval on resume.
+pub fn MediaClock.advance(mut c: MediaClock, now_ns: u64, duration: f64, repeat: bool, hidden: bool) -> bool {
+    let delta = now_ns.saturating_sub(c.stamp)
+    c.stamp = now_ns
+    let skip = c.suspended || hidden
+    c.suspended = hidden
+    if skip || c.paused || !duration.is_finite() || duration <= 0.0 { return false }
+    c.position += delta.to_f64() / 1_000_000_000.0 * c.rate
+    if c.position < duration { return false }
+    if repeat {
+        c.position -= (c.position / duration).floor() * duration
+        return false
+    }
+    c.position = duration
+    c.ended = true
+    c.paused = true
+    true
+}

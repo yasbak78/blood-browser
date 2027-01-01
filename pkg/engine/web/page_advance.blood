@@ -64,6 +64,7 @@ priv fn jump(mut h: Host, d: u64) {
     h.scheduler.epoch -= std.num.min(d, h.scheduler.epoch)
     h.io.epoch_ns -= std.num.min(d, h.io.epoch_ns)
     h.platform.realm.epoch = h.platform.realm.epoch.saturating_sub(d)
+    for m in mut h.html_api.media { m.clock.stamp = m.clock.stamp.saturating_sub(d); m.notified = m.notified.saturating_sub(d) }
     for w in mut h.platform.workers { w.frame_after = w.frame_after.saturating_sub(d) }
     for realm in mut h.platform.parked { realm.epoch = realm.epoch.saturating_sub(d) }
     for doc in h.scheduler.ticks.keys() {
