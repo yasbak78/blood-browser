@@ -220,6 +220,7 @@ pub fn mp4(b: [u8]) -> Track fails { Error } {
         if trak.id != word(b"trak",0) { continue }
         let mdia = child(b,trak,b"mdia",8)?
         let handler = child(b,mdia,b"hdlr",12)?
+        // Ignore audio before interpreting sample descriptions or tables.
         if word(b,handler.at+8) != word(b"vide",0) { continue }
         if t.width != 0 { fail Error.Unsupported }
         let mdhd = child(b,mdia,b"mdhd",20)?

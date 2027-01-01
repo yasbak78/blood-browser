@@ -77,6 +77,7 @@ priv struct Webm {
     duration: f64 = 0.0
     interval: u64 = 0
     number: u64 = 0
+    numbers: Vec<u64> = []
     track: Track = Track {}
 }
 
@@ -88,6 +89,7 @@ priv fn track_entry(b: [u8], entry: Tag, mut m: Webm) fails { Error } {
     let h: u64 = 0
     let interval: u64 = 0
     let vp8 = false
+    let encoded = false
     let colour = Colour {}
     let marked = false
     let seen: u32 = 0
@@ -101,7 +103,7 @@ priv fn track_entry(b: [u8], entry: Tag, mut m: Webm) fails { Error } {
             0x83 => kind = integer(b,t)?
             0x86 => vp8 = b[t.at..t.end] == b"V_VP8"
             0x23e383 => interval = integer(b,t)?
-            0x6d80 => fail Error.Unsupported
+            0x6d80 => encoded = true
             0xe0 => {
                 let q = t.at
                 while q < t.end {
@@ -118,8 +120,12 @@ priv fn track_entry(b: [u8], entry: Tag, mut m: Webm) fails { Error } {
             _ => {}
         }
     }
+    // A block belongs to a track by number alone. Check uniqueness even
+    // for skipped audio, but never require its codec or content encodings.
+    if number == 0 || m.numbers.len() >= 128 || m.numbers.contains(number) { fail Error.Malformed }
+    m.numbers.push(number)
     if kind != 1 { return }
-    if !vp8 || m.number != 0 || number == 0 || !dimensions(w,h) { fail Error.Unsupported }
+    if encoded || !vp8 || m.number != 0 || !dimensions(w,h) { fail Error.Unsupported }
     m.number = number
     m.interval = interval
     m.track.colour = colour
@@ -130,8 +136,8 @@ priv fn track_entry(b: [u8], entry: Tag, mut m: Webm) fails { Error } {
 priv fn block(b: [u8], t: Tag, epoch: u64, mut m: Webm) fails { Error } {
     let p = t.at
     let number = vint(b, mut p, t.end, false)?
-    if t.end-p < 4 { fail Error.Malformed }
     if number != m.number { return }
+    if t.end-p < 4 { fail Error.Malformed }
     if b[p+2] & 6 != 0 || m.track.samples.len() >= 65536 { fail Error.Unsupported }
     let rel = std.bytes.load_u16_be(b,p).to_i16().to_i64()
     if epoch > 0x10000000000 || epoch.to_i64()+rel < 0 { fail Error.Malformed }

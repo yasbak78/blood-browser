@@ -1,0 +1,40 @@
+namespace video
+
+test "unsupported audio before the VP8 track does not change picture selection" {
+    // Insert an Opus descriptor with track-local content encoding metadata
+    // ahead of the video in the synthetic red WebM. Never decode its payload.
+    let b = red_webm()
+    let extra = b"\xae\x91\xd7\x81\x02\x83\x81\x02\x86\x86A_OPUS\x6d\x80\x80"
+    let mixed: Vec<u8> = []
+    mixed.push_bytes(b[..267])
+    mixed.push_bytes(extra)
+    mixed.push_bytes(b[267..])
+    mixed[47] += extra.len().to_u8()
+    mixed[266] += extra.len().to_u8()
+    let t = webm(mixed)?
+    assert t.width == 32 && t.samples.len() == 3
+    let d = Decoder.new()
+    for s in t.samples {
+        let px = d.decode(mixed[s.at..s.at+s.size],32,32,t.colour)?
+        assert px[0] > 240 && px[1] < 10
+    }
+    // A second track with the same number would make block selection ambiguous.
+    mixed[271] = 1
+    assert (try webm(mixed)).is_err()
+}
+
+test "a non-video MP4 handler is skipped without opening its codec" {
+    let b = red_mp4()
+    // A minimal second trak/mdia/hdlr in the existing moov box, before video.
+    let mixed: Vec<u8> = []
+    mixed.push_bytes(b[..1057])
+    mixed.push_u32_be(36); mixed.push_bytes(b"trak")
+    mixed.push_u32_be(28); mixed.push_bytes(b"mdia")
+    mixed.push_u32_be(20); mixed.push_bytes(b"hdlr")
+    mixed.push_u32_be(0); mixed.push_u32_be(0); mixed.push_bytes(b"soun")
+    mixed.push_bytes(b[1057..])
+    mixed[944] += 36
+    let t = mp4(mixed)?
+    assert t.samples.len() == 12 && t.width == 96
+    assert annex_b(mixed,t,0)? == annex_b(b,mp4(b)?,0)?
+}

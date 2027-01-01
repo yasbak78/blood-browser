@@ -11,7 +11,11 @@ priv fn avc_codec(raw: str) -> bool {
     if v == "avc1" { return true }
     if v.len() != 11 || !v.starts_with("avc1.") || !(v[5..7] is "42" | "4d" | "64") { return false }
     for i in 7..11 { if !(v.byte(i) >= '0' && v.byte(i) <= '9' || v.byte(i) >= 'a' && v.byte(i) <= 'f') { return false } }
-    true
+    // Low two constraint bits are reserved. Limit claims to recognized
+    // AVC levels through 5.2, including the 1b representation.
+    if !(v[8..9] is "0" | "4" | "8" | "c") { return false }
+    v[9..11] is "09" | "0a" | "0b" | "0c" | "0d" | "14" | "15" | "16" | "1e" | "1f" | "20" |
+        "28" | "29" | "2a" | "32" | "33" | "34"
 }
 
 priv fn playable_type(t: str, avc: bool) -> str {

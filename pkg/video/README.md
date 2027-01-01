@@ -31,3 +31,29 @@ probe in packaging/windows/test/media-avc.cjs passes the actual demuxer's
 output through the real page launcher and decoder. Follow media-avc.c and
 media-proof.c for the disposable MSVC build. The probe requires no browser
 profile, network capability, user-file grant or sound hardware.
+
+## Compatibility and remaining work
+
+A playable video track can be shown silently even when its audio codec
+is unavailable. Track order does not matter. A codec list in canPlayType
+is a claim about every listed codec, so a list containing AAC, Opus or
+Vorbis returns an empty string. Bare video container types return "maybe"
+when the platform has a supported video path. The browser has no audio
+device. The estimates below cover decoding and tests only, in engineering
+days, assuming suitable licensed dependencies are available.
+
+| Input | Current result | Estimated work |
+| --- | --- | --- |
+| AVC MP4 with AAC | Silent picture on supported Windows systems | 4–8 days for AAC to PCM and timing |
+| Fragmented MP4 | Rejected, no fragment index or streaming buffer | 5–10 days for bounded finite fragments, excluding live MSE |
+| VP8 WebM with Opus or Vorbis | Silent picture | 3–6 days per audio codec for PCM and timing |
+| VP9 WebM | Rejected | 2–4 weeks to integrate a bounded software decoder |
+| AV1 WebM or MP4 | Rejected | 3–6 weeks for decoder and container support |
+| MP3 | Rejected | 3–6 days for PCM, seeking and tests |
+
+For the hidden Windows browser test, run
+`node tests/media/play.mjs PATH_TO_WINDOWS_EXE` with ffmpeg on PATH.
+It generates local fixtures, uses a disposable home, and treats a paused
+process tree using 3% of a CPU core or more, or a post-close private byte
+increase above 24 MiB relative to a warm baseline, as a failure. These
+are regression thresholds, not measurements of the decoder.

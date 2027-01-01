@@ -37,6 +37,11 @@ function fixtures() {
     add('/cut.'+ext,'video/'+ext,b.subarray(0,Math.floor(b.length/2)))
     add('/bad.'+ext,'video/'+ext,Buffer.from('invalid'))
   }
+  // Audio-first muxing prevents a parser from simply choosing track zero.
+  for (const [audio,video,ext] of [['aac','libx264','mp4'],['libopus','libvpx','webm'],['libvorbis','libvpx','webm']]) {
+    fixture(audio+'.'+ext,'video/'+ext,[...source('red'),'-f','lavfi','-i','anullsrc=r=48000:cl=mono:d=0.8',
+      '-map','1:a','-map','0:v','-c:a',audio,'-c:v',video])
+  }
   fixture('hd.mp4','video/mp4',[...source('red','1920x1080'),'-c:v','libx264','-preset','ultrafast'])
   const wav = fixture('sample.wav','audio/wav',['-f','lavfi','-i',
     'anoisesrc=amplitude=0.04:sample_rate=16000:duration=0.6:seed=43','-c:a','pcm_s16le'])
@@ -267,8 +272,16 @@ async function suite() {
       return result
     })
   }
+  for (const name of ['aac.mp4','libopus.webm','libvorbis.webm']) {
+    await test('silent picture with unsupported audio '+name,async()=>{
+      await navigate()
+      const rgb = await run(async file=>{const v=await play(file); v.pause(); return sample(v)},name)
+      colour(rgb)
+      return rgb
+    })
+  }
   await test('unsupported codecs are not advertised',async()=>{
-    const yes = await run(()=>['audio/mpeg','audio/mp4','video/mp4; codecs="av01.0.01M.08"',
+    const yes = await run(()=>['audio/mpeg','audio/mp4','video/mp4; codecs=avc1.6400ff','video/mp4; codecs="av01.0.01M.08"',
       'video/mp4; codecs="avc1.42E01E,mp4a.40.2"','video/webm; codecs=vp9',
       'video/webm; codecs="vp8,opus"','video/webm; codecs="vp8,vorbis"','audio/wav; codecs=3']
       .filter(type=>document.createElement('video').canPlayType(type)))
