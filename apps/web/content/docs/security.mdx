@@ -137,6 +137,12 @@ too, also directly by pages.
 A proxy on your computer can itself lead to local programs, so use one
 only with pages you trust.
 
+For a local page that needs a second port, such as its API or reload socket,
+a DevTools client sends `Blood.allowLocalAddress` with the page's `origin` and
+one `host` and `port`. It ends when the page leaves that origin. Other tabs,
+popups and public pages don't get it. When an address is refused, clients with
+`Network` enabled get `Blood.localAddressRefused` with `origin`, `host` and `port`.
+
 Your computer's own addresses count as local too, also public ones, and so
 does every device in the same IPv6 network. The client can't open those by
 their public address or by a name that leads to it. Use `localhost` or the

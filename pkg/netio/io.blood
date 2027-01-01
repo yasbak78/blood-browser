@@ -519,7 +519,7 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
             let hit = !watch.is_empty() && unchanged(watch) && unchanged(files)
             io.emit(.Fonts { id, files: move files, watch: move watch, hit })
         }
-        .WsOpen { inspect, id, url, protocols, origin } => io.ws_open(inspect, id, url, protocols, origin)
+        .WsOpen { inspect, id, url, protocols, origin, popup } => io.ws_open(inspect, id, url, protocols, origin, popup)
         .WsSend { id, text, bytes } => io.ws_send(id, text, bytes)
         .WsClose { id, code, reason } => io.ws_close(id, code, reason)
         .ProxyLogin { user, password } => {
@@ -544,6 +544,7 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
             io.cache = Cache.new(io.config.cache_bytes, "")
             io.config.insecure = ignore
         }
+        .SetLocalGrants(g) => { io.config.local_grants = move g }
         .SetHeaders(h) => { io.config.headers = move h }
         .Quit => { io.quit = true }
     }

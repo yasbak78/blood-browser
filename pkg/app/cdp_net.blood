@@ -60,6 +60,20 @@ priv fn kind_of(d: net.Dest) -> str {
     }
 }
 
+/// The local address in a message that says the browser refused it.
+priv fn refused_local(message: str) -> Option<(str, u16)> {
+    if !message.ends_with(net.LOCAL_REFUSED) { return .None }
+    let to = message[..message.len() - net.LOCAL_REFUSED.len()]
+    let colon = to.rfind(":") ?? return .None
+    .Some((net.bare_host(to[..colon]), (std.num.parse_u64(to[colon + 1..]) ?? return .None).to_u16()))
+}
+
+test "a refused local address is told with its port" {
+    assert refused_local("localhost:8000${net.LOCAL_REFUSED}") == .Some(("localhost", 8000u16))
+    assert refused_local("[::1]:81${net.LOCAL_REFUSED}") == .Some(("::1", 81u16))
+    assert refused_local("a.test is blocked") == .None
+}
+
 /// Chrome's name for what is wrong with a certificate, from the sentence `tls12` wrote about it.
 priv fn cert_error(message: str) -> str {
     if message.starts_with("The certificate is for ") { return "net::ERR_CERT_COMMON_NAME_INVALID" }
@@ -315,6 +329,9 @@ priv fn net_notes(mut c: Cdp, mut p: web.Page) needs { jsjit.RunGenerated } {
             }
             .Failed { id, kind, message, sent, cookies, .. } => {
                 if cookies { p.host.tools.cookies_dirty = true }
+                if kind is .Blocked && refused_local(message) is .Some(to) {
+                    c.emit(.Network, "Blood.localAddressRefused", "{\"origin\":${q(origin_of(c.told_url))},\"host\":${q(to.0)},\"port\":${to.1}}")
+                }
                 if c.net.sockets.remove(id.raw).is_some() {
                     let name = "${c.id[..6]}.${id.raw}"
                     c.emit(.Network, "Network.webSocketFrameError", "{\"requestId\":\"$name\",\"timestamp\":${num(mono())},\"errorMessage\":${q(message)}}")

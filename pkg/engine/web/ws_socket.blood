@@ -65,7 +65,7 @@ pub fn WebSocket_new(mut rt: js.Runtime, raw: str, protocols: js.Value) -> js.Va
         return v
     }
     let origin = fetch_origin(rt.host.doc.url)
-    rt.host.io.send_socket(.WsOpen { inspect:rt.host.io.tap.bodies,id,url:move url,protocols:move names,origin:move origin })
+    rt.host.io.send_socket(.WsOpen { inspect:rt.host.io.tap.bodies,id,url:move url,protocols:move names,origin:move origin,popup:rt.host.window_of(rt.host.at) != 0 })
     v
 }
 pub fn WebSocket_url(rt: js.Runtime, this: Handle) -> str { rt.host.slots.web_socket.at[this.ix].url.clone() }

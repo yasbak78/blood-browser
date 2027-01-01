@@ -20,7 +20,7 @@ priv fn Io.ws_find(io: Io, id: ReqId) -> Option<u64> {
     .None
 }
 
-pub fn Io.ws_open(mut io: Io, inspect: bool, id: ReqId, url: str, protocols: Vec<str>, origin: str)
+pub fn Io.ws_open(mut io: Io, inspect: bool, id: ReqId, url: str, protocols: Vec<str>, origin: str, popup: bool = false)
     needs { std.sys.Fs, std.sys.TlsRoots, std.sys.Net, std.sys.Poll, std.sys.Random } {
     let .Some(u) = (try std.url.parse(url)).ok() else { io.refuse(id, .BadUrl, "invalid WebSocket URL"); return }
     let secure = u.scheme == "wss"
@@ -36,7 +36,7 @@ pub fn Io.ws_open(mut io: Io, inspect: bool, id: ReqId, url: str, protocols: Vec
         io.refuse(id, .Blocked, "WebSocket refused by policy")
         return
     }
-    if !local_request_allowed(io.config, u.host, false, [origin.clone()]) {
+    if !local_request_allowed(io.config, u.host, port, false, popup, [origin.clone()]) {
         io.refuse(id, .Blocked, "a public page may not use ${u.host}")
         return
     }

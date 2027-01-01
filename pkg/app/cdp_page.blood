@@ -742,6 +742,7 @@ priv fn front_says(mut c: Cdp, mut p: web.Page, session: u32, v: std.json.Value,
             c.config.browser_insecure = j_bool(v, "ignore", false)
             p.host.io.send(.IgnoreCertificateErrors(c.config.insecure || c.config.browser_insecure || c.target_insecure))
         }
+        "localGrants" => p.host.io.send(.SetLocalGrants(std.json.decode<Vec<net.LocalGrant>>(j_at(v, "list").encode()) ?? []))
         "cancelDownload" => cancel_download(mut c, mut p, j_str(v, "guid"))
         "attach" => {
             if c.asleep.find_index({ a => a.id == j_str(v, "worker") }) is .Some(k) {

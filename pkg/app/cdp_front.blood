@@ -63,6 +63,11 @@ priv struct Target {
     /// Local addresses the client opened in this target, and whether its page may use them now.
     locals: Vec<(str, u16)> = []
     locals_open: bool = false
+    /// Further local addresses the client allowed the page at one origin, the origin the target is at, and
+    /// the one it is leaving while the client's navigation is under way.
+    local_grants: Vec<net.LocalGrant> = []
+    at_origin: str = ""
+    from_origin: str = ""
     /// Events of the blank document it began with that BiDi clients aren't told: 2 before its content is loaded, 1 after.
     begins: u8 = 0
     discard: bool = false

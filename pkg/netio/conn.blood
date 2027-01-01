@@ -603,7 +603,7 @@ priv fn Io.conn_advance(mut io: Io, ci: u32)
                 if status != 0 {
                     let (kind, why): (ErrorKind, str) = match status {
                         1 => (.Dns, "no address found for $host")
-                        2 => (.Blocked, "$host is on a private network that this page may not use")
+                        2 => (.Blocked, "$host:${io.dial_port(ci)}$LOCAL_REFUSED")
                         4 => (.Timeout, "connecting to $host timed out")
                         5 => (.Connect, "the page has too many connections")
                         _ => (.Connect, "could not connect to $host:${io.dial_port(ci)}")

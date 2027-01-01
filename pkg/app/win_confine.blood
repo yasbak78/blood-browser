@@ -174,9 +174,14 @@ priv fn local_site(url: str) -> Option<(str, u16)> {
 
 /// The client opens `url`: a page may use the one local address its client opened, and none after the
 /// client went elsewhere. A page that goes elsewhere by itself keeps it, for a sign-in that comes back.
-priv fn note_local(mut f: Front, at: u64, url: str) needs { Sys } {
-    if !(std.os.target() is .Windows) || !f.cfg.page.private_networks || url is "" | "about:blank" { return }
+priv fn note_local(mut f: Front, at: u64, url: str) needs { std.sys.Poll, Sys, std.sys.Net } {
+    if !(std.os.target() is .Windows) || !f.cfg.page.private_networks || url == "" { return }
     let t = host_of(f, at)
+    if t == at {
+        f.targets[t].from_origin = f.targets[t].at_origin.clone()
+        move_grants(mut f, t, origin_of(url))
+    }
+    if url == "about:blank" { lend_locals(f, t); return }
     let site = local_site(url)
     if site is .Some(s) && !f.targets[t].locals.any({ x => x.0 == s.0 && x.1 == s.1 }) { f.targets[t].locals.push((s.0.clone(), s.1)) }
     f.targets[t].locals_open = false
@@ -184,6 +189,7 @@ priv fn note_local(mut f: Front, at: u64, url: str) needs { Sys } {
     let _ = Sys.win_net_drop(f.targets[t].pid)
     if site is .Some(s) { let _ = Sys.win_net_allow(f.targets[t].pid, s.0, s.1.to_i32()) }
     lend_proxies(f, t)
+    lend_grants(f, t)
 }
 
 /// A process gets what its target's client opened, and keeps nothing of the page it had before.
@@ -191,8 +197,82 @@ priv fn lend_locals(f: Front, t: u64) needs { Sys } {
     if !(std.os.target() is .Windows) || f.targets[t].pid <= 0 { return }
     let _ = Sys.win_net_drop(f.targets[t].pid)
     lend_proxies(f, t)
+    lend_grants(f, t)
     if !f.targets[t].locals_open { return }
     for s in f.targets[t].locals { let _ = Sys.win_net_allow(f.targets[t].pid, s.0, s.1.to_i32()) }
+}
+
+/// The page is at `origin` from now on: what its client allowed another origin ends.
+priv fn move_grants(mut f: Front, t: u64, origin: str) needs { std.sys.Poll, Sys, std.sys.Net } {
+    f.targets[t].at_origin = base.own(origin)
+    let had = f.targets[t].local_grants.len()
+    f.targets[t].local_grants.retain { g => g.origin == origin }
+    if f.targets[t].local_grants.len() != had { tell_grants(mut f, t) }
+}
+
+priv fn tell_grants(mut f: Front, t: u64) needs { std.sys.Poll, Sys, std.sys.Net } {
+    control(mut f, t, "{\"op\":\"localGrants\",\"list\":${std.json.encode<Vec<net.LocalGrant>>(f.targets[t].local_grants)}}")
+}
+
+priv fn lend_grants(f: Front, t: u64) needs { Sys } {
+    for g in f.targets[t].local_grants {
+        if g.origin == f.targets[t].at_origin { let _ = Sys.win_net_allow(f.targets[t].pid, g.host, g.port.to_i32()) }
+    }
+}
+
+/// The page says where it is. It may have gone elsewhere by itself.
+priv fn note_arrival(mut f: Front, t: u64, url: str) needs { std.sys.Poll, Sys, std.sys.Net } {
+    let origin = origin_of(url)
+    if !(std.os.target() is .Windows) || f.targets[t].host.is_some() || origin == "://" { return }
+    // News of the page that the client has just sent away.
+    if origin != f.targets[t].at_origin && origin == f.targets[t].from_origin { return }
+    f.targets[t].from_origin = ""
+    if origin == f.targets[t].at_origin { return }
+    let had = f.targets[t].local_grants.len()
+    move_grants(mut f, t, origin)
+    if f.targets[t].local_grants.len() != had { lend_locals(f, t) }
+}
+
+/// `Blood.allowLocalAddress`: the page at `origin`, and no other, may use one more local host and port until it
+/// leaves that origin. Only the client can ask for it.
+priv fn allow_local(mut f: Front, s: u32, params: std.json.Value) -> str needs { std.sys.Poll, Sys, std.sys.Net } fails { CdpError } {
+    let t: u64 = if j_str(params, "targetId") != "" { need_target(f, s, params)?.to_u64() }
+        else if f.sessions[s].kind is .Page { f.sessions[s].target.to_u64() }
+        else { fail cdp_params("targetId is missing") }
+    let g = local_grant(j_str(params, "origin"), j_str(params, "host"), j_num(params, "port", 0.0))?
+    if !(std.os.target() is .Windows) { return "{}" }
+    if f.targets[t].host.is_some() { fail cdp_fail("a popup gets no further local addresses") }
+    let at = f.targets[t].at_origin.clone()
+    if !(at is "" | "://") && at != g.origin { fail cdp_fail("the page is at $at, not at ${g.origin}") }
+    if f.targets[t].local_grants.contains(g) { return "{}" }
+    if f.targets[t].local_grants.len() >= 16 { fail cdp_fail("a page gets at most 16 further local addresses") }
+    f.targets[t].local_grants.push(move g)
+    tell_grants(mut f, t)
+    if f.targets[t].pid > 0 { lend_grants(f, t) }
+    "{}"
+}
+
+priv fn local_grant(origin: str, name: str, port: f64) -> net.LocalGrant fails { CdpError } {
+    let u = std.url.parse(origin) catch { std.Malformed { .. } => fail cdp_params("origin isn't an address") }
+    if !(u.scheme is "http" | "https") || u.origin() != origin || !net.is_local_host(u.host) {
+        fail cdp_params("origin must be that of a local page, such as http://localhost:3000")
+    }
+    let host = std.text.lower(net.bare_host(name))
+    let plain = host != ""
+    for b in octets(host) { if !(b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '.' || b == '-' || b == ':') { plain = false } }
+    let whole = if host.contains(":") { "[$host]" } else { host.clone() }
+    if !plain || !net.is_local_host(whole) || host.contains(":") && net.host_ip(whole).is_none() { fail cdp_params("host must be one local address or name") }
+    if port < 1.0 || port > 65535.0 || port.to_u32().to_f64() != port { fail cdp_params("port must be one port number") }
+    net.LocalGrant { origin: base.own(origin), host, port: port.to_u32().to_u16() }
+}
+
+test "only one exact local host and port can be allowed, and only to a local page" {
+    let from = "http://localhost:3000"
+    assert local_grant(from, "LocalHost", 8000.0)? == net.LocalGrant { origin: from.clone(), host: "localhost", port: 8000 }
+    assert local_grant(from, "[::1]", 1.0)?.host == "::1" && local_grant(from, "::1", 1.0)?.host == "::1"
+    for host in ["", "*", "*.localhost", "example.org", "8.8.8.8", "localhost:80", "a/b", "[2606:4700::1]"] { assert (try local_grant(from, host, 80.0)).is_err() }
+    for port in [0.0, -1.0, 80.5, 65536.0] { assert (try local_grant(from, "localhost", port)).is_err() }
+    for bad in ["", "*", "http://localhost:3000/", "https://example.org", "file:///C:/x"] { assert (try local_grant(bad, "localhost", 80.0)).is_err() }
 }
 
 /// The proxy its client chose may be on this PC or the private network.

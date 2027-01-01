@@ -94,7 +94,7 @@ pub fn Io.job_send(mut io: Io, j: u32) needs { std.sys.Fs, std.sys.Net, std.sys.
         let askers: Vec<str> = [io.jobs[ji].req.referrer.clone()]
         if io.jobs[ji].req.top != "" { askers.push(io.jobs[ji].req.top.clone()) }
         for a in io.jobs[ji].req.above { askers.push(a.clone()) }
-        if !local_request_allowed(io.config, host, io.jobs[ji].req.dest == .Document && io.jobs[ji].req.mode == .Navigate, askers) {
+        if !local_request_allowed(io.config, host, io.jobs[ji].url.port ?? (if scheme == "https" { 443 } else { 80 }), io.jobs[ji].req.dest == .Document && io.jobs[ji].req.mode == .Navigate, io.jobs[ji].req.popup, askers) {
             io.job_fail(j, .Blocked, "a public page may not use $host")
             return
         }
