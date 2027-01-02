@@ -1,5 +1,88 @@
 namespace web
 
+test "removing src alone keeps the resource until load empties the element" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: true })
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    let _ = p.set_content("<video id=v></video>", "https://media.test/")
+    let _ = p.pause_time()
+    assert p.evaluate("var events=[],out=[];for(let k of ['abort','emptied','loadstart','error'])v.addEventListener(k,()=>events.push(k));v.src='/first';v.play().then(()=>out.push('ok'),e=>out.push(e.name));v.removeAttribute('src');v.networkState")? == "2"
+    let _ = p.catch_up()
+    assert p.evaluate("events.join()==='loadstart' && !out.length && !v.paused && v.currentSrc.endsWith('/first')")? == "true"
+    let _ = p.evaluate("events.length=0;v.load();0")?
+    assert p.evaluate("out.join()==='AbortError' && v.paused && !v.error")? == "true"
+    let _ = p.catch_up()
+    assert p.step_time(0)
+    assert p.evaluate("events.join()==='abort,emptied' && v.networkState===0 && !v.currentSrc && out.length===1")? == "true"
+    assert p.host.io.tap.held.is_empty() && p.host.html_api.media[0].pending.is_empty()
+    }
+}
+
+test "reloading a replacement source cannot settle its play with an old response" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: true })
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    let _ = p.set_content("<video id=v></video>", "https://media.test/")
+    let _ = p.pause_time()
+    let _ = p.evaluate("var events=[],out=[];for(let k of ['abort','emptied','loadstart','error'])v.addEventListener(k,()=>events.push(k));v.src='/first';v.play().catch(e=>out.push(e.name));0")?
+    let old = p.host.io.tap.held[0].0
+    let _ = p.evaluate("v.src='/next';0")?
+    assert p.evaluate("out.join()==='AbortError'")? == "true"
+    let _ = p.evaluate("v.play().catch(e=>out.push('second:'+e.name));v.load();v.play().then(()=>out.push('ok'),e=>{out.push('last:'+e.name);v.src='/again';v.load()});0")?
+    p.host.on_event(.Failed { id: old, kind: .Aborted, message: "late cancellation" })
+    let _ = p.catch_up()
+    assert p.step_time(0)
+    assert p.evaluate("events.join()==='abort,emptied,loadstart' && out.join()==='AbortError,second:AbortError' && v.networkState===2 && v.currentSrc.endsWith('/next') && !v.error")? == "true"
+    assert p.host.io.tap.held.len() == 1 && p.host.html_api.media[0].pending.len() == 1
+    p.depart()
+    assert p.host.view.media_aborts.is_empty()
+    assert p.host.html_api.media[0].pending.is_empty() && p.host.io.tap.held.is_empty()
+    assert p.evaluate("out.join()==='AbortError,second:AbortError,last:AbortError'")? == "true"
+    }
+}
+
+test "a stop listener can replace the document before emptied" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: true })
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    let _ = p.set_content("<video id=v></video>", "https://media.test/")
+    p.wait(.Load, 1000)?
+    let _ = p.evaluate("var old=v,result='';old.addEventListener('abort',()=>{document.open();document.close()});old.src='/slow';old.play().catch(e=>result=e.name);window.stop();0")?
+    let _ = p.catch_up()
+    assert p.evaluate("result==='AbortError' && old.networkState===0 && !document.querySelector('video')")? == "true"
+    }
+}
+
+test "departing before a stopped fetch dispatches abort still leaves the video empty" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: true })
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    let _ = p.set_content("<video id=v></video>", "https://media.test/")
+    let _ = p.evaluate("var old=v,result='';old.src='/slow';old.play().catch(e=>result=e.name);0")?
+    p.host.stop_tree()
+    p.depart()
+    assert p.host.view.media_aborts.is_empty() && p.host.html_api.media[0].pending.is_empty()
+    assert p.evaluate("result==='AbortError' && old.networkState===0 && old.error.code===1")? == "true"
+    }
+}
+
+test "document.open drops the fetch but retains the realm that must reject play" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: true })
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    let _ = p.set_content("<video id=v></video>", "https://media.test/")
+    p.wait(.Load, 1000)?
+    let _ = p.evaluate("var result='',old=v;old.src='/slow';old.play().catch(e=>result=e.name);document.open();document.close();0")?
+    assert p.evaluate("result==='AbortError' && old.paused && old.networkState===0")? == "true"
+    assert p.host.io.tap.held.is_empty() && p.host.view.media_aborts.is_empty()
+    }
+}
+
 test "WAV playback promises, seek, pause and errors follow the virtual page clock" {
     provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?

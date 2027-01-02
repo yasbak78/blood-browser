@@ -118,6 +118,16 @@ priv fn unload_here(mut rt: js.Runtime, ask: bool) needs { jsjit.RunGenerated } 
             let _ = fire_event(mut rt, root, "visibilitychange", true, false, false)
         }
         let _ = fire_event(mut rt, WINDOW, "unload", false, false, false)
+        // A retired frame can keep its heap, but will never run another
+        // playback alarm. Release its plays before the heap is parked.
+        cancel_media_fetches(mut rt.host, .Discard)
+        let doc = rt.host.at
+        let media: Vec<u32> = []
+        rt.host.html_api.media_ix.for_each { key, i =>
+            if (key >> 32).to_u32() == doc { media.push(i) }
+        }
+        for i in media { take_aborted_plays(mut rt.host, i) }
+        reject_aborted_plays(mut rt)
         rt.host.view.refresh = .None
         rt.host.view.script_urls.clear()
         rt.host.events.navigation = .None

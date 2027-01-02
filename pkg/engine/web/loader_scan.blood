@@ -124,7 +124,8 @@ pub fn Host.attr_changed(mut h: Host, n: base.NodeId, name: base.Atom) {
     let attached = connected(h.doc,n)
     let tag = h.doc.nodes[n.ix].name
     if (tag == base.atom.AUDIO || tag == base.atom.VIDEO) && name == base.atom.SRC && h.doc.at(n).ns is .Html {
-        media_discover(mut h, n, true)
+        // Removing src alone does not run the media element load algorithm.
+        if h.doc.has_attr(n, name) { media_discover(mut h, n, true) }
         return
     }
     if tag == base.atom.META && attached {

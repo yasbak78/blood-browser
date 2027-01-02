@@ -29,11 +29,12 @@ priv fn media_network_state(h: Host, this: base.NodeId) -> u16 {
 pub fn HTMLMediaElement_error(mut rt: js.Runtime, this: base.NodeId) -> Handle {
     let i = media_ix(mut rt.host, this)
     let code = rt.host.html_api.media[i].failure
-    if code != 0 && rt.host.html_api.media[i].network == 3 { add_media_error(mut rt, MediaError { code }) } else { NO_HANDLE }
+    if code == 1 || code != 0 && rt.host.html_api.media[i].network == 3 { add_media_error(mut rt, MediaError { code }) } else { NO_HANDLE }
 }
 pub fn MediaError_code(rt: js.Runtime, this: Handle) -> u16 { rt.host.slots.media_error.at[this.ix].code }
 pub fn MediaError_message(rt: js.Runtime, this: Handle) -> str {
     match MediaError_code(rt, this) {
+        1 => "Media request aborted"
         2 => "Media request failed"
         3 => "Invalid media data"
         _ => "Unsupported media source"
@@ -57,8 +58,9 @@ pub fn HTMLMediaElement_duration(mut rt: js.Runtime, this: base.NodeId) -> f64 {
     let i = media_ix(mut rt.host, this)
     rt.host.html_api.media[i].duration
 }
-pub fn HTMLMediaElement_load(mut rt: js.Runtime, this: base.NodeId) {
+pub fn HTMLMediaElement_load(mut rt: js.Runtime, this: base.NodeId) needs { jsjit.RunGenerated } {
     media_request(mut rt.host, this)
+    reject_aborted_plays(mut rt)
 }
 pub fn HTMLVideoElement_video_width(mut rt: js.Runtime, this: base.NodeId) -> u32 {
     let i = media_ix(mut rt.host, this)
@@ -355,7 +357,12 @@ pub fn pcm_wav_metadata(bytes: [u8]) -> Option<WavMetadata> {
 }
 
 priv fn media_request(mut h: Host, n: base.NodeId) {
+    if h.view.departed || h.view.retired { return }
     let i = media_ix(mut h, n)
+    let previous = h.html_api.media[i].network
+    let moved = h.html_api.media[i].clock.position != 0.0
+    if previous == 2 { cancel_media_fetches(mut h, .Replace(i)) }
+    take_aborted_plays(mut h, i)
     video_clear(mut h, i)
     h.cancel_callback(.MediaTick, i)
     h.cancel_callback(.MediaLoad, i)
@@ -366,11 +373,17 @@ priv fn media_request(mut h: Host, n: base.NodeId) {
     h.html_api.media[i].allow_autoplay = true
     h.html_api.media[i].seeking = false
     h.html_api.media[i].failure = 0
-    if !h.html_api.media[i].pending.is_empty() { media_alarm(mut h, i, 0) }
     let generation = h.html_api.media[i].generation
     h.html_api.media[i].duration = std.f64.NAN
     h.html_api.media[i].url = ""
     h.html_api.media[i].network = 0
+    // These events belong to the new generation. A second load supersedes
+    // them, but cannot discard the promises already taken for rejection.
+    if previous == 1 || previous == 2 { queue_media(mut h, i, "abort") }
+    if previous != 0 {
+        queue_media(mut h, i, "emptied")
+        if moved { queue_media(mut h, i, "timeupdate") }
+    }
     // Snapshot only direct source children, in reverse so pop() tries
     // them in document order. A present src always takes precedence.
     let candidates: Vec<(base.NodeId, str)> = []

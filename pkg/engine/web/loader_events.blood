@@ -679,12 +679,66 @@ pub fn Host.stop_tree(mut h: Host) {
     h.enter(at)
 }
 
+priv enum MediaCancel { Replace(u32), Stop, Discard }
+
+// A listener may replace the document and discard the queued emptied
+// event, or start a new load that must keep its state.
+priv fn finish_media_abort(mut h: Host, ix: u32, generation: u64) {
+    if ix < h.html_api.media.len() && h.html_api.media[ix].generation == generation && h.html_api.media[ix].failure == 1 {
+        h.html_api.media[ix].network = 0
+    }
+}
+
+/// A replaced source, a user stop and a departing document all detach
+/// the old request. Only a user stop reports MEDIA_ERR_ABORTED. The
+/// loader buffers the whole file, so an outstanding fetch has no metadata.
+priv fn cancel_media_fetches(mut h: Host, why: MediaCancel) {
+    if why is .Discard {
+        // document.open and departure can discard a stop's queued events
+        // after its request has already been removed.
+        for event in std.mem.take(mut h.view.scripts.media_events) {
+            if event.3 == "abort" { finish_media_abort(mut h, event.0, event.1) }
+        }
+    }
+    let doc = h.at
+    let requests: Vec<(u64, u32, u64)> = []
+    h.loads.for_each { id, p =>
+        if p.doc == doc && p.what is .Media { ix, generation } {
+            if !(why is .Replace(i) && i != ix) { requests.push((id, ix, generation)) }
+        }
+    }
+    for (id, ix, generation) in requests {
+        h.io.cancel(net.ReqId { raw: id })
+        let _ = h.platform.realm.timing.loading.remove(id)
+        let _ = finish_load(mut h, id)
+        if why is .Replace(_) || ix >= h.html_api.media.len() || h.html_api.media[ix].generation != generation { continue }
+        h.cancel_callback(.MediaTick, ix)
+        take_aborted_plays(mut h, ix)
+        h.html_api.media[ix].generation += 1
+        h.html_api.media[ix].candidates.clear()
+        h.html_api.media[ix].clock.paused = true
+        if why is .Discard {
+            h.html_api.media[ix].network = 0
+            continue
+        }
+        h.html_api.media[ix].failure = 1
+        // The abort listener still sees NETWORK_LOADING. Move to
+        // NETWORK_EMPTY before emptied, unless the listener started a load.
+        if h.o.scripts {
+            queue_media(mut h, ix, "abort")
+            queue_media(mut h, ix, "emptied")
+        } else { h.html_api.media[ix].network = 0 }
+    }
+}
+
 /// Stop the current document's load blockers, preserving API requests and other documents.
 priv fn Host.stop_document(mut h: Host) {
     h.view.refresh = .None
     h.view.declared = .None
     // Even a complete descendant may be waiting for its next document.
     h.view.stop_requested = true
+    // A play started by script may still be fetching after window load.
+    cancel_media_fetches(mut h, .Stop)
     if h.view.phase is .Complete | .Failed | .Empty { return }
     let doc = h.at
     let ids: Vec<u64> = []

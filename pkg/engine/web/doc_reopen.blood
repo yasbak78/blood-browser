@@ -17,6 +17,7 @@ pub fn document_open(mut rt: js.Runtime) {
 }
 
 priv fn reopen(mut h: Host) {
+    cancel_media_fetches(mut h, .Discard)
     let doc = h.at
     let gone: Vec<u64> = []
     h.loads.for_each { id, l => if l.doc == doc && !(l.what is .FontFile(_) | .FontIndex | .Bound { .. }) { gone.push(id) } }

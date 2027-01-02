@@ -57,6 +57,7 @@ priv fn stop_guest(mut h: Host) {
 /// One that throws is reported and doesn't keep those behind it from their turn. Only being stopped ends them all.
 priv fn every_job(mut rt: js.Runtime) needs { jsjit.RunGenerated } fails { js.Throw } {
     loop {
+        if !rt.host.view.media_aborts.is_empty() { reject_aborted_plays(mut rt) }
         rt.run_jobs() catch {
             js.Throw { v } => {
                 if rt.terminated { fail js.Throw { v } }
@@ -64,7 +65,7 @@ priv fn every_job(mut rt: js.Runtime) needs { jsjit.RunGenerated } fails { js.Th
                 continue
             }
         }
-        return
+        if rt.host.view.media_aborts.is_empty() { return }
     }
 }
 

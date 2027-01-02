@@ -161,6 +161,8 @@ pub struct View {
     pub phone: Option<Phone> = .None
     pub phone_dirty: bool = true
     pub scripts: Scripts = Scripts {}
+    /// Plays taken by a loader without access to this document's JS heap.
+    media_aborts: Vec<js.Root> = []
     /// The debugger of this document's target needs script source records.
     pub debug_evals: bool = false
     pub autofocus: FocusQueue = FocusQueue {}

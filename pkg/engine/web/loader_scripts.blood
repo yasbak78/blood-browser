@@ -253,11 +253,13 @@ priv fn script_tasks(mut p: Page) -> bool needs { jsjit.RunGenerated } {
         let media_events = std.mem.take(mut p.host.view.scripts.media_events)
         let opened = p.host.view.scripts.opens
         for (ix, generation, n, kind) in media_events {
-            if p.host.view.scripts.opens != opened { break }
             // A durationchange handler can start a different load before loadedmetadata.
             if ix >= p.host.html_api.media.len() || p.host.html_api.media[ix].generation != generation { continue }
-            fire(mut p, kind, n)
-            changed = true
+            if p.host.view.scripts.opens == opened {
+                fire(mut p, kind, n)
+                changed = true
+            }
+            if kind == "abort" { finish_media_abort(mut p.host, ix, generation) }
         }
         let finished = std.mem.take(mut p.host.view.scripts.resources)
         let before = p.host.view.scripts.opens

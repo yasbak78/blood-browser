@@ -241,6 +241,33 @@ test "Page.stopLoading stops the committed document without cancelling API reque
     }
 }
 
+test "Page.stopLoading aborts pending video plays once, even after document load" {
+    provide { jsjit.RunGenerated.Off } {
+    for complete in [false, true] {
+        let c = runtime_test_cdp()
+        let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: true })
+        defer p.close()
+        p.host.io.tap.mode = .Hold
+        let body = if complete { "<video id=v></video>" } else { "<video id=v></video><img src=/slow>" }
+        let _ = p.set_content(body, "https://media.test/")
+        if complete { p.wait(.Load, 1000)? }
+        assert (p.host.view.phase is .Complete) == complete
+        let _ = p.pause_time()
+        assert p.evaluate("var events=[],errors=[];for(let k of ['abort','emptied','error'])v.addEventListener(k,()=>events.push(k+v.networkState));v.src='/clip';for(let i=0;i<2;i++)v.play().then(()=>errors.push('played'),e=>errors.push(e.name));v.networkState")? == "2"
+        provide { std.tasks.PoolTasks } {
+            let _ = page_domain(mut c, mut p, 0, 1, "Page.stopLoading", .Null)?
+            let _ = page_domain(mut c, mut p, 0, 2, "Page.stopLoading", .Null)?
+        }
+        let _ = p.catch_up()
+        assert p.step_time(0)
+        let _ = p.catch_up()
+        assert p.evaluate("events.join()==='abort2,emptied0' && errors.join()==='AbortError,AbortError' && v.error.code===1 && v.paused && v.networkState===0 && v.readyState===0")? == "true"
+        assert p.host.html_api.media[0].pending.is_empty()
+        assert !p.host.io.tap.held.any({ r => r.1.url == "https://media.test/clip" })
+    }
+    }
+}
+
 test "a stop after DOMContentLoaded settles idle deadlines and permits a fresh document.open" {
     provide { jsjit.RunGenerated.Off } {
     let c = runtime_test_cdp()
